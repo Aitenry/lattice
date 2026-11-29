@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn disposition_is_ascii_safe_and_rfc5987() {
-        let d = content_disposition("attachment", "任务规划-0.1.1.zip");
+        let d = content_disposition("attachment", "café-plan-0.1.1.zip");
         assert!(d.starts_with("attachment; filename=\""));
         assert!(d.contains("filename*=UTF-8''"));
         assert!(!d.contains('\n'));

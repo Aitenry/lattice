@@ -15,7 +15,7 @@ export default function LanguageSwitch({ size = 'middle' }: { size?: 'small' | '
       onChange={(value) => setLocale(value as Locale)}
       options={[
         { label: 'English', value: 'en' },
-        { label: '简体中文', value: 'zh' },
+        { label: 'Chinese (Simplified)', value: 'zh' },
       ]}
       aria-label="Language"
       data-testid="locale-switch"

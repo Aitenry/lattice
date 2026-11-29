@@ -34,6 +34,7 @@ import {
 } from '@ant-design/icons'
 import { useAuth } from '@/auth/AuthProvider'
 import { ROLE_LABEL } from '@/auth/rbac'
+import brandLogo from '@/assets/brand-logo.png'
 import type { Role } from '@/api/types'
 import { probeReady, session as tokenSession } from '@/api/http'
 import { changeMyPassword, getMyProfile, updateMyProfile } from '@/api/endpoints'
@@ -536,14 +537,9 @@ export default function AppLayout() {
         trigger={null}
         collapsible
       >
-        <div className="sider-brand">
-          <div className="sider-logo">L</div>
-          {!collapsed && (
-            <div className="sider-brand-text">
-              <span className="sider-brand-name">Lattice</span>
-              <span className="sider-brand-sub">{t('Admin console')}</span>
-            </div>
-          )}
+        <div className={collapsed ? 'sider-brand is-collapsed' : 'sider-brand'}>
+          <img className="sider-logo" src={brandLogo} alt="Lattice" />
+          {!collapsed && <span className="sider-brand-sub">{t('Admin console')}</span>}
         </div>
         <div className="sider-menu">
           <Menu

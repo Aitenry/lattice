@@ -20,6 +20,7 @@ cargo-vendor2/
 .dev/
 .spill/
 /tmp/
+/.tmp/
 /lattice/
 __pycache__/
 web/install.log
@@ -31,8 +32,8 @@ web/*.tsbuildinfo
 
 # Internal design documents and development-only harnesses are not part of this
 # repository; keep them out of the submission even when the local checkout has them.
-/Lattice-设计方案.md
-/Lattice-架构图.mermaid
+/Lattice-Design.md
+/Lattice-Architecture.mermaid
 /client/
 /platform/
 /perf/

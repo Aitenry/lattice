@@ -13,7 +13,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthProvider'
 import { ApiError, probeReady } from '@/api/http'
-import { BRAND } from '@/theme'
+import brandLogo from '@/assets/brand-logo.png'
 import { useThemeMode } from '@/components/ThemeProvider'
 import LanguageSwitch from '@/components/LanguageSwitch'
 import { useI18n } from '@/i18n'
@@ -62,10 +62,8 @@ export default function LoginPage() {
     <div className="login-shell">
       <aside className="login-aside">
         <div className="brand-line">
-          <div className="sider-logo" style={{ width: 34, height: 34, fontSize: 16 }}>
-            L
-          </div>
-          {t(BRAND.fullName)}
+          <img className="brand-logo" src={brandLogo} alt="Lattice" />
+          <span className="brand-suffix">{t('Admin console')}</span>
         </div>
 
         <div>
