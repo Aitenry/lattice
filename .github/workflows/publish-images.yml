@@ -1,0 +1,113 @@
+name: publish-images
+
+# Builds the two runtime images and pushes them to GitHub Packages (ghcr.io).
+# Triggered by a version tag (v*) or manually from the Actions tab.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  images:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: lattice-node
+            dockerfile: deploy/Dockerfile.node
+            # Runners are outside mainland China; the image defaults to the tuna mirror.
+            build_args: |
+              RUSTUP_DIST_SERVER=https://static.rust-lang.org
+              RUSTUP_UPDATE_ROOT=https://static.rust-lang.org/rustup
+            vendor: true
+          - image: lattice-web
+            dockerfile: deploy/Dockerfile.web
+            # GitHub runners have no IPv6 route and cdn.npmmirror.com is IPv6-only,
+            # so the console image installs from registry.npmjs.org.
+            build_args: |
+              NPM_REGISTRY=https://registry.npmjs.org
+            vendor: false
+    steps:
+      - uses: actions/checkout@v4
+
+      # ghcr.io rejects uppercase repository names, and the owner here is "Aitenry".
+      - name: Lowercase image owner
+        run: echo "IMAGE_OWNER=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      # cargo-vendor2/ is git-ignored (~300 MB); Dockerfile.node copies it, so the
+      # release build regenerates it from Cargo.lock before docker build.
+      - name: Generate the vendor tree
+        if: matrix.vendor
+        uses: dtolnay/rust-toolchain@stable
+      - name: cargo vendor
+        if: matrix.vendor
+        run: cargo vendor cargo-vendor2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ env.IMAGE_OWNER }}/${{ matrix.image }}
+          tags: |
+            type=ref,event=tag
+            type=sha,format=short,prefix=sha-
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=${{ matrix.image }}
+            org.opencontainers.image.licenses=Apache-2.0
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: ${{ matrix.build_args }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  prune:
+    name: prune ${{ matrix.image }}
+    needs: images
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [lattice-node, lattice-web]
+    env:
+      # Deleting package versions needs delete:packages, which GITHUB_TOKEN does not have.
+      # Add a PAT as the PACKAGES_TOKEN secret to enable the cleanup; without it the job
+      # only keeps the versions it just pushed and leaves older ones for manual removal.
+      PKGS_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+    steps:
+      - name: Delete older package versions
+        if: env.PKGS_TOKEN != ''
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: ${{ matrix.image }}
+          package-type: container
+          min-versions-to-keep: 1
+          token: ${{ secrets.PACKAGES_TOKEN }}
+
+      - name: Cleanup skipped (no PACKAGES_TOKEN secret)
+        if: env.PKGS_TOKEN == ''
+        run: echo "::notice::PACKAGES_TOKEN is not set; older ${{ matrix.image }} versions were left untouched."
