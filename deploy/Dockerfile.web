@@ -1,10 +1,13 @@
 # syntax=docker/dockerfile:1
-# Frontend image: built with node:22-alpine (npm via npmmirror, verified reachable from containers) → served by nginx:latest
+# Frontend image: built with node:22-alpine (npm via npmmirror) → served by nginx:latest
 FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-RUN npm config set registry https://registry.npmmirror.com
+# Registry is a build arg because cdn.npmmirror.com resolves to IPv6 only and is unreachable from
+# IPv4-only container networks; pass --build-arg NPM_REGISTRY=https://registry.npmjs.org there.
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN npm config set registry "$NPM_REGISTRY"
 
 COPY web/package.json ./
 RUN npm install --no-audit --no-fund
