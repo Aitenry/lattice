@@ -4,6 +4,7 @@
   "version": "0.1.1",
   "type": "module",
   "description": "Lattice administration console for the platform admin API",
+  "license": "Apache-2.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

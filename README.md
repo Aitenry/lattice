@@ -18,7 +18,7 @@
   <img src="https://img.shields.io/badge/MinIO-object%20storage-c72e49" alt="MinIO" />
   <img src="https://img.shields.io/badge/react-18.3-61dafb?logo=react&amp;logoColor=black" alt="React" />
   <img src="https://img.shields.io/badge/design-v0.19-8b5cf6" alt="Design version" />
-  <img src="https://img.shields.io/badge/license-MIT-green" alt="License" />
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License" />
 </p>
 
 ---
@@ -591,4 +591,8 @@ relative links, and version alignment, and runs as part of the local self-check.
 
 ## License
 
-[MIT](LICENSE) © [Aitenry](https://github.com/Aitenry)
+[Apache-2.0](LICENSE) © [Aitenry](https://github.com/Aitenry)
+
+Every artifact released from this repository — the Rust crates, the web console package, the Helm
+chart, the OpenAPI contract and the container images — carries the same Apache-2.0 license; see
+[`NOTICE`](NOTICE) for the attribution notice.
