@@ -23,6 +23,8 @@ RUN touch crates/lattice-node/src/main.rs \
 
 FROM debian:bookworm-slim
 LABEL org.opencontainers.image.licenses="Apache-2.0"
+# Apache-2.0 §4(a): every image ships a copy of the license and the attribution notice
+COPY LICENSE NOTICE /usr/share/licenses/lattice/
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/* \

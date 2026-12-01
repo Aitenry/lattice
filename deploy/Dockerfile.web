@@ -16,6 +16,9 @@ RUN npm run build
 FROM nginx:latest AS runtime
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 
+# Apache-2.0 §4(a): every image ships a copy of the license and the attribution notice
+COPY LICENSE NOTICE /usr/share/licenses/lattice/
+
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY deploy/nginx.conf /etc/nginx/conf.d/lattice.conf
 COPY --from=builder /app/dist /usr/share/nginx/html
