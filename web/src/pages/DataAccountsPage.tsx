@@ -155,6 +155,17 @@ export default function DataAccountsPage() {
               render: (v: number) => v.toLocaleString(),
             },
             {
+              title: t('Backups'),
+              dataIndex: 'backups',
+              width: 118,
+              render: (v: number, r) => (
+                <Space direction="vertical" size={0}>
+                  <span className="cell-title">{v.toLocaleString()}</span>
+                  <span className="cell-sub">{fmtBytes(r.backup_bytes)}</span>
+                </Space>
+              ),
+            },
+            {
               title: t('Last activity'),
               dataIndex: 'last_activity_at',
               width: 130,

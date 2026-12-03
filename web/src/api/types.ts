@@ -707,6 +707,10 @@ export interface DataOverviewTotals {
   bytes: number
   devices: number
   changes: number
+  /** Rows in the backup catalog (metadata-only manifest summaries) */
+  backups: number
+  /** Sum of the registered backups' client-computed manifest bytes */
+  backup_bytes: number
 }
 
 /** One account row (`overview.accounts` and `GET /v1/admin/data/accounts`) */
@@ -719,6 +723,10 @@ export interface DataAccountRow {
   /** Ciphertext bytes */
   bytes: number
   devices: number
+  /** Registered backup catalog entries owned by this account */
+  backups: number
+  /** Sum of this account's registered backup manifest bytes */
+  backup_bytes: number
   last_activity_at: string | null
 }
 
@@ -790,6 +798,52 @@ export interface DataAccountUser {
   [k: string]: unknown
 }
 
+/** One dataset line of a backup manifest (counts and sizes; never payload or hashes) */
+export interface DataBackupDataset {
+  dataset: string
+  entities: number
+  /** Ciphertext bytes of that dataset inside the backup manifest */
+  bytes: number
+}
+
+/**
+ * One backup catalog entry (`GET /v1/data/backups` item; admin plane embeds it too).
+ *
+ * Metadata only: the backup payload stays on the device that created it. The server
+ * stores the manifest summary (dataset ids with entity counts and byte sizes), the
+ * client-supplied backup time, the device and an optional label.
+ */
+export interface DataBackupItem {
+  backup_id: string
+  device_id: string
+  /** Client-supplied backup time */
+  created_at: string
+  /** When the device registered this manifest with the platform */
+  registered_at: string
+  format_version: number
+  label: string | null
+  entity_count: number
+  /** Sum over the manifest's datasets (client-computed ciphertext bytes) */
+  total_bytes: number
+  datasets: DataBackupDataset[]
+}
+
+/** One row of the operator backup catalog (`GET /v1/admin/data/backups`): account + entry */
+export interface DataBackupRow extends DataBackupItem {
+  user_id: string
+  username: string
+}
+
+/** Backup summary block of the account detail (`GET /v1/admin/data/accounts/{id}` → backups) */
+export interface DataAccountBackups {
+  /** Catalog rows of this account (SQL aggregate over every row) */
+  count: number
+  /** Sum of `total_bytes` over every row */
+  total_bytes: number
+  /** Newest 10 entries, newest `created_at` first */
+  items: DataBackupItem[]
+}
+
 /**
  * `GET /v1/admin/data/accounts/{user_id}`: the account's data footprint.
  *
@@ -803,6 +857,7 @@ export interface DataAccountDetail {
   datasets: DataAccountDatasetRow[]
   devices: DataAccountDeviceRow[]
   key_record: { present: boolean; updated_at: string | null }
+  backups: DataAccountBackups
 }
 
 /** One forgotten-entity row (`GET /v1/admin/data/forgotten`) */

@@ -10,8 +10,9 @@
 //! ---------
 //! - `GET /v1/admin/data/overview` — platform totals + top-10 accounts by bytes + live datasets;
 //! - `GET /v1/admin/data/accounts` — paged account list (`q` filters username/display_name);
-//! - `GET /v1/admin/data/accounts/{user_id}` — one account: totals/datasets/devices/key-record;
+//! - `GET /v1/admin/data/accounts/{user_id}` — one account: totals/datasets/devices/key-record/backups;
 //! - `GET /v1/admin/data/datasets` — every dataset that has data on the platform;
+//! - `GET /v1/admin/data/backups` — paged backup catalog, newest first (`q` filters account);
 //! - `GET /v1/admin/data/forgotten` — paged per-entity forget markers (`data_forgotten_entities`).
 //!
 //! Authorization
@@ -23,16 +24,20 @@
 //! Storage / semantics
 //! -------------------
 //! Tables: `data_entity_heads` (live head state), `data_changes` (activity stream),
-//! `data_devices` (per-device sync watermark), `data_forgotten_entities` and `data_key_records`
-//! (migrations `0013_data_platform.sql` / `0014_data_key_escrow.sql`). Aggregation is done in
-//! SQL (one query per block, no N+1); every list/detail query joins `users` and drops
-//! `status = 'deleted'` accounts (purged accounts are hard-deleted and cascade their data away).
+//! `data_devices` (per-device sync watermark), `data_forgotten_entities`, `data_key_records` and
+//! `data_backups` (migrations `0013_data_platform.sql` / `0014_data_key_escrow.sql` /
+//! `0015_data_backups.sql`). Aggregation is done in SQL (one query per block, no N+1); every
+//! list/detail query joins `users` and drops `status = 'deleted'` accounts (purged accounts are
+//! hard-deleted and cascade their data away).
 //!
 //! Definitions used by the console contract:
 //! - `entities` = live heads (`data_entity_heads.op = 'upsert'`);
 //! - `bytes` = `sum(octet_length(payload))` over those live heads (ciphertext size);
 //! - `devices` = rows in `data_devices` (accounts that ever pushed a batch);
 //! - `changes` = rows in `data_changes` (every applied change/tombstone);
+//! - `backups` = rows in `data_backups`; `backup_bytes` = `sum(total_bytes)` over them. These are the
+//!   **client-computed manifest totals**, not payloads stored on the platform: the catalog holds
+//!   metadata only (dataset ids with entity counts and byte sizes);
 //! - `last_activity_at` = newest change `created_at` when the account has changes, otherwise the
 //!   newest device/head update (the first push of a conflicts-only batch creates a device without
 //!   a change, so the fallback keeps the timestamp non-null for every listed account);
@@ -53,6 +58,7 @@ use sqlx::postgres::PgRow;
 use sqlx::{PgPool, Postgres, Row};
 
 use crate::auth::{AuthUser, Role};
+use crate::data::{BackupItem, DataError as DataStoreError};
 use crate::state::AppState;
 use crate::transport::http::{require_role, ApiErr, ApiResult, Q};
 
@@ -72,6 +78,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/admin/data/accounts", get(accounts))
         .route("/v1/admin/data/accounts/:user_id", get(account_detail))
         .route("/v1/admin/data/datasets", get(datasets))
+        .route("/v1/admin/data/backups", get(backups))
         .route("/v1/admin/data/forgotten", get(forgotten))
 }
 
@@ -116,6 +123,18 @@ async fn account_detail(
 async fn datasets(State(st): State<Arc<AppState>>, user: AuthUser) -> ApiResult<Response> {
     require_data_read(&user)?;
     let body = load_datasets(&st.admin_db).await?;
+    Ok(Json(body).into_response())
+}
+
+/// `GET /v1/admin/data/backups?q=&page=&page_size=` — paged backup catalog, newest first.
+async fn backups(
+    State(st): State<Arc<AppState>>,
+    user: AuthUser,
+    Q(q): Q<ListQuery>,
+) -> ApiResult<Response> {
+    require_data_read(&user)?;
+    let (page, page_size) = clamp_page(q.page, q.page_size);
+    let body = load_backups(&st.admin_db, q.q.as_deref(), page, page_size).await?;
     Ok(Json(body).into_response())
 }
 
@@ -166,6 +185,10 @@ struct OverviewTotals {
     bytes: i64,
     devices: i64,
     changes: i64,
+    /// Rows in `data_backups` (metadata-only catalog entries).
+    backups: i64,
+    /// `sum(data_backups.total_bytes)` over those rows (client-computed manifest bytes).
+    backup_bytes: i64,
 }
 
 /// One account row (overview top-10 and paged list share this shape).
@@ -182,6 +205,10 @@ struct AccountRow {
     bytes: i64,
     /// Rows in `data_devices`.
     devices: i64,
+    /// Rows in `data_backups` (metadata-only catalog entries).
+    backups: i64,
+    /// `sum(data_backups.total_bytes)` over this account's catalog entries.
+    backup_bytes: i64,
     /// Newest change `created_at` (fallback: newest device/head update).
     last_activity_at: Option<DateTime<Utc>>,
 }
@@ -264,6 +291,29 @@ struct AccountDetail {
     datasets: Vec<DetailDataset>,
     devices: Vec<DetailDevice>,
     key_record: KeyRecordState,
+    /// Backup catalog summary of this account (count/total bytes + the newest 10 entries).
+    backups: AccountBackups,
+}
+
+/// Catalog summary block of the account detail (`count`/`total_bytes` are SQL aggregates over all
+/// rows; `items` is the newest 10, newest `created_at` first).
+#[derive(Debug, Serialize)]
+struct AccountBackups {
+    count: i64,
+    total_bytes: i64,
+    items: Vec<BackupItem>,
+}
+
+/// One row of the operator backup catalog (`GET /v1/admin/data/backups`).
+///
+/// Account identity plus the same metadata item the account plane returns: dataset ids with entity
+/// counts and byte sizes only — the platform never stores backup payloads or hashes.
+#[derive(Debug, Serialize)]
+struct AdminBackupRow {
+    user_id: String,
+    username: String,
+    #[serde(flatten)]
+    backup: BackupItem,
 }
 
 #[derive(Debug, Serialize)]
@@ -335,6 +385,9 @@ async fn load_overview(db: &PgPool) -> ApiResult<OverviewResponse> {
               union \
               select d.account_id from data_devices d \
                 join users u on u.id = d.account_id and u.status <> 'deleted' \
+              union \
+              select b.account_id from data_backups b \
+                join users u on u.id = b.account_id and u.status <> 'deleted' \
             ) a) as accounts, \
            (select count(*) from data_entity_heads h \
               join users u on u.id = h.account_id and u.status <> 'deleted' \
@@ -345,7 +398,11 @@ async fn load_overview(db: &PgPool) -> ApiResult<OverviewResponse> {
            (select count(*) from data_devices d \
               join users u on u.id = d.account_id and u.status <> 'deleted') as devices, \
            (select count(*) from data_changes c \
-              join users u on u.id = c.account_id and u.status <> 'deleted') as changes",
+              join users u on u.id = c.account_id and u.status <> 'deleted') as changes, \
+           (select count(*) from data_backups b \
+              join users u on u.id = b.account_id and u.status <> 'deleted') as backups, \
+           (select coalesce(sum(b.total_bytes), 0)::bigint from data_backups b \
+              join users u on u.id = b.account_id and u.status <> 'deleted') as backup_bytes",
     )
     .fetch_one(db)
     .await
@@ -356,14 +413,18 @@ async fn load_overview(db: &PgPool) -> ApiResult<OverviewResponse> {
         bytes: col(&totals_row, "bytes")?,
         devices: col(&totals_row, "devices")?,
         changes: col(&totals_row, "changes")?,
+        backups: col(&totals_row, "backups")?,
+        backup_bytes: col(&totals_row, "backup_bytes")?,
     };
 
-    // Top 10 accounts by bytes (desc); `u.id` keeps the order stable for equal sizes.
+    // Top 10 accounts by bytes (desc); `u.id` keeps the order stable for equal sizes. Accounts whose
+    // only data-platform footprint is a backup catalog entry are listed too (`data_accounts` union).
     let account_rows = sqlx::query(
         "with data_accounts as ( \
            select account_id from data_entity_heads \
            union select account_id from data_changes \
            union select account_id from data_devices \
+           union select account_id from data_backups \
          ), head_stats as ( \
            select account_id, count(distinct dataset) as datasets, count(*) as entities, \
                   coalesce(sum(octet_length(payload)), 0)::bigint as bytes, \
@@ -375,12 +436,18 @@ async fn load_overview(db: &PgPool) -> ApiResult<OverviewResponse> {
          ), device_stats as ( \
            select account_id, count(*) as devices, max(updated_at) as last_device_activity \
            from data_devices group by account_id \
+         ), backup_stats as ( \
+           select account_id, count(*) as backups, \
+                  coalesce(sum(total_bytes), 0)::bigint as backup_bytes \
+           from data_backups group by account_id \
          ) \
          select u.id as user_id, u.username, u.display_name, \
                 coalesce(hs.datasets, 0) as datasets, \
                 coalesce(hs.entities, 0) as entities, \
                 coalesce(hs.bytes, 0) as bytes, \
                 coalesce(ds.devices, 0) as devices, \
+                coalesce(bs.backups, 0) as backups, \
+                coalesce(bs.backup_bytes, 0) as backup_bytes, \
                 coalesce(cs.last_change_activity, ds.last_device_activity, \
                          hs.last_head_activity) as last_activity_at \
          from data_accounts a \
@@ -388,6 +455,7 @@ async fn load_overview(db: &PgPool) -> ApiResult<OverviewResponse> {
            left join head_stats hs on hs.account_id = a.account_id \
            left join change_stats cs on cs.account_id = a.account_id \
            left join device_stats ds on ds.account_id = a.account_id \
+           left join backup_stats bs on bs.account_id = a.account_id \
          order by coalesce(hs.bytes, 0) desc, u.id asc \
          limit $1",
     )
@@ -441,6 +509,8 @@ fn account_row(row: &PgRow) -> ApiResult<AccountRow> {
         entities: col(row, "entities")?,
         bytes: col(row, "bytes")?,
         devices: col(row, "devices")?,
+        backups: col(row, "backups")?,
+        backup_bytes: col(row, "backup_bytes")?,
         last_activity_at: col(row, "last_activity_at")?,
     })
 }
@@ -460,6 +530,7 @@ async fn load_accounts(
            select account_id from data_entity_heads \
            union select account_id from data_changes \
            union select account_id from data_devices \
+           union select account_id from data_backups \
          ) \
          select count(*)::bigint from data_accounts a \
            join users u on u.id = a.account_id and u.status <> 'deleted' \
@@ -476,6 +547,7 @@ async fn load_accounts(
            select account_id from data_entity_heads \
            union select account_id from data_changes \
            union select account_id from data_devices \
+           union select account_id from data_backups \
          ), head_stats as ( \
            select account_id, count(distinct dataset) as datasets, count(*) as entities, \
                   coalesce(sum(octet_length(payload)), 0)::bigint as bytes, \
@@ -487,12 +559,18 @@ async fn load_accounts(
          ), device_stats as ( \
            select account_id, count(*) as devices, max(updated_at) as last_device_activity \
            from data_devices group by account_id \
+         ), backup_stats as ( \
+           select account_id, count(*) as backups, \
+                  coalesce(sum(total_bytes), 0)::bigint as backup_bytes \
+           from data_backups group by account_id \
          ) \
          select u.id as user_id, u.username, u.display_name, \
                 coalesce(hs.datasets, 0) as datasets, \
                 coalesce(hs.entities, 0) as entities, \
                 coalesce(hs.bytes, 0) as bytes, \
                 coalesce(ds.devices, 0) as devices, \
+                coalesce(bs.backups, 0) as backups, \
+                coalesce(bs.backup_bytes, 0) as backup_bytes, \
                 coalesce(cs.last_change_activity, ds.last_device_activity, \
                          hs.last_head_activity) as last_activity_at \
          from data_accounts a \
@@ -500,6 +578,7 @@ async fn load_accounts(
            left join head_stats hs on hs.account_id = a.account_id \
            left join change_stats cs on cs.account_id = a.account_id \
            left join device_stats ds on ds.account_id = a.account_id \
+           left join backup_stats bs on bs.account_id = a.account_id \
          where ($1::text is null or u.username ilike $1 \
                 or coalesce(u.display_name, '') ilike $1) \
          order by coalesce(hs.bytes, 0) desc, u.id asc \
@@ -643,6 +722,38 @@ async fn load_account_detail(db: &PgPool, user_id: &str) -> ApiResult<AccountDet
         });
     }
 
+    // Backup catalog summary: aggregates over every row plus the newest 10 entries. The catalog is
+    // metadata only (client-computed counts/sizes); the operator plane never sees payloads.
+    let backup_totals = sqlx::query(
+        "select count(*)::bigint as count, \
+                coalesce(sum(total_bytes), 0)::bigint as total_bytes \
+         from data_backups where account_id = $1",
+    )
+    .bind(user_id)
+    .fetch_one(db)
+    .await
+    .map_err(db_err)?;
+    let backup_rows = sqlx::query(
+        "select backup_id::text as backup_id, device_id, created_at, registered_at, \
+                format_version, label, entity_count, total_bytes, datasets \
+         from data_backups where account_id = $1 \
+         order by created_at desc, backup_id asc \
+         limit 10",
+    )
+    .bind(user_id)
+    .fetch_all(db)
+    .await
+    .map_err(db_err)?;
+    let mut backup_items = Vec::with_capacity(backup_rows.len());
+    for row in &backup_rows {
+        backup_items.push(BackupItem::from_row(row).map_err(DataStoreError::into_api_err)?);
+    }
+    let backups = AccountBackups {
+        count: col(&backup_totals, "count")?,
+        total_bytes: col(&backup_totals, "total_bytes")?,
+        items: backup_items,
+    };
+
     Ok(AccountDetail {
         user,
         totals,
@@ -652,6 +763,63 @@ async fn load_account_detail(db: &PgPool, user_id: &str) -> ApiResult<AccountDet
             present: key_updated_at.is_some(),
             updated_at: key_updated_at,
         },
+        backups,
+    })
+}
+
+/// `GET /v1/admin/data/backups` body: paged catalog rows, newest `created_at` first.
+///
+/// `q` filters `username` / `display_name` with ILIKE (the value is only ever bound, never
+/// interpolated into SQL). Deleted accounts are excluded; rows are metadata summaries only.
+async fn load_backups(
+    db: &PgPool,
+    q: Option<&str>,
+    page: i64,
+    page_size: i64,
+) -> ApiResult<Page<AdminBackupRow>> {
+    let pattern = q.map(|raw| format!("%{raw}%"));
+
+    let total: i64 = sqlx::query_scalar(
+        "select count(*)::bigint from data_backups b \
+           join users u on u.id = b.account_id and u.status <> 'deleted' \
+         where ($1::text is null or u.username ilike $1 \
+                or coalesce(u.display_name, '') ilike $1)",
+    )
+    .bind(pattern.as_deref())
+    .fetch_one(db)
+    .await
+    .map_err(db_err)?;
+
+    let rows = sqlx::query(
+        "select b.backup_id::text as backup_id, b.device_id, b.created_at, b.registered_at, \
+                b.format_version, b.label, b.entity_count, b.total_bytes, b.datasets, \
+                u.id as user_id, u.username \
+         from data_backups b \
+           join users u on u.id = b.account_id and u.status <> 'deleted' \
+         where ($1::text is null or u.username ilike $1 \
+                or coalesce(u.display_name, '') ilike $1) \
+         order by b.created_at desc, b.account_id asc, b.backup_id asc \
+         limit $2 offset $3",
+    )
+    .bind(pattern.as_deref())
+    .bind(page_size)
+    .bind((page - 1) * page_size)
+    .fetch_all(db)
+    .await
+    .map_err(db_err)?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in &rows {
+        items.push(AdminBackupRow {
+            user_id: col(row, "user_id")?,
+            username: col(row, "username")?,
+            backup: BackupItem::from_row(row).map_err(DataStoreError::into_api_err)?,
+        });
+    }
+    Ok(Page {
+        items,
+        total,
+        page,
+        page_size,
     })
 }
 
@@ -911,6 +1079,35 @@ mod db_tests {
         .expect("seed key record");
     }
 
+    /// Seed one metadata-only backup catalog entry (what a client registers after a backup).
+    async fn seed_backup(
+        pool: &PgPool,
+        account: &str,
+        backup_id: &str,
+        created_at: DateTime<Utc>,
+        label: Option<&str>,
+        total_bytes: i64,
+    ) {
+        let datasets = serde_json::json!([
+            { "dataset": "notes.documents", "entities": 2, "bytes": total_bytes }
+        ]);
+        sqlx::query(
+            "insert into data_backups \
+               (account_id, backup_id, device_id, created_at, format_version, label, \
+                entity_count, total_bytes, datasets) \
+             values ($1, $2::text::uuid, 'dev-a', $3, 1, $4, 2, $5, $6)",
+        )
+        .bind(account)
+        .bind(backup_id)
+        .bind(created_at)
+        .bind(label)
+        .bind(total_bytes)
+        .bind(datasets)
+        .execute(pool)
+        .await
+        .expect("seed backup");
+    }
+
     fn uid(n: u128) -> String {
         format!("00000000-0000-4000-8000-{n:012}")
     }
@@ -926,6 +1123,8 @@ mod db_tests {
         assert_eq!(overview.totals.bytes, 0);
         assert_eq!(overview.totals.devices, 0);
         assert_eq!(overview.totals.changes, 0);
+        assert_eq!(overview.totals.backups, 0);
+        assert_eq!(overview.totals.backup_bytes, 0);
         assert!(overview.accounts.is_empty());
         assert!(overview.datasets.is_empty());
 
@@ -1296,5 +1495,213 @@ mod db_tests {
         let page2 = load_forgotten(&pool, 2, 2).await.expect("forgotten page 2");
         assert_eq!(page2.items.len(), 1);
         assert_eq!(page2.items[0].user_id, alice);
+    }
+
+    // -- backup catalog (metadata-only manifest summaries) --------------------------------------
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn backup_catalog_lists_paginates_filters_and_aggregates(pool: PgPool) {
+        let alice = seed_user(&pool, "alice", Some("Alice A")).await;
+        let bob = seed_user(&pool, "bob", Some("Bob B")).await;
+        let carol = seed_user(&pool, "carol", None).await;
+        let dave = seed_user(&pool, "dave", None).await;
+        let now = Utc::now();
+        seed_backup(
+            &pool,
+            &alice,
+            &uid(7201),
+            now - chrono::Duration::minutes(10),
+            Some("older"),
+            100,
+        )
+        .await;
+        seed_backup(
+            &pool,
+            &alice,
+            &uid(7202),
+            now - chrono::Duration::minutes(5),
+            None,
+            50,
+        )
+        .await;
+        seed_backup(
+            &pool,
+            &bob,
+            &uid(7203),
+            now - chrono::Duration::minutes(1),
+            Some("nightly"),
+            300,
+        )
+        .await;
+        // Dave has a data-platform footprint but no backup; Carol has nothing at all.
+        seed_change(
+            &pool,
+            &dave,
+            1,
+            "notes.documents",
+            &uid(1),
+            "upsert",
+            "abcdefghij",
+            Some("d"),
+        )
+        .await;
+
+        // Overview totals aggregate the catalog; accounts with only a catalog entry are listed.
+        let overview = load_overview(&pool).await.expect("overview");
+        assert_eq!(overview.totals.backups, 3);
+        assert_eq!(overview.totals.backup_bytes, 450);
+        assert_eq!(
+            overview.totals.accounts, 3,
+            "alice/bob have backups, dave has a head; carol has no data"
+        );
+        let find = |account: &str| {
+            overview
+                .accounts
+                .iter()
+                .find(|row| row.user_id == account)
+                .expect("account row in overview")
+        };
+        assert_eq!((find(&alice).backups, find(&alice).backup_bytes), (2, 150));
+        assert_eq!((find(&bob).backups, find(&bob).backup_bytes), (1, 300));
+        assert_eq!((find(&dave).backups, find(&dave).backup_bytes), (0, 0));
+        assert!(overview.accounts.iter().all(|row| row.user_id != carol));
+
+        // The paged account list reports the same aggregates (SQL aggregates, no N+1).
+        let all = load_accounts(&pool, None, 1, 10)
+            .await
+            .expect("account list");
+        assert_eq!(all.total, 3);
+        let alice_row = all
+            .items
+            .iter()
+            .find(|row| row.user_id == alice)
+            .expect("alice row");
+        assert_eq!((alice_row.backups, alice_row.backup_bytes), (2, 150));
+        let dave_row = all
+            .items
+            .iter()
+            .find(|row| row.user_id == dave)
+            .expect("dave row");
+        assert_eq!((dave_row.backups, dave_row.backup_bytes), (0, 0));
+
+        let page1 = load_accounts(&pool, None, 1, 2).await.expect("page 1");
+        assert_eq!(page1.total, 3);
+        assert_eq!(page1.items.len(), 2);
+        let page2 = load_accounts(&pool, None, 2, 2).await.expect("page 2");
+        assert_eq!(page2.total, 3);
+        assert_eq!(page2.items.len(), 1);
+
+        // `q` filters the account list by username/display_name.
+        let filtered = load_accounts(&pool, Some("alice a"), 1, 10)
+            .await
+            .expect("filtered accounts");
+        assert_eq!(filtered.total, 1);
+        assert_eq!(filtered.items[0].user_id, alice);
+
+        // Catalog list: newest `created_at` first, offset-paginated.
+        let catalog = load_backups(&pool, None, 1, 2).await.expect("backups p1");
+        assert_eq!(catalog.total, 3);
+        assert_eq!((catalog.page, catalog.page_size), (1, 2));
+        assert_eq!(catalog.items.len(), 2);
+        assert_eq!(catalog.items[0].user_id, bob);
+        assert_eq!(catalog.items[0].username, format!("bob-{bob}"));
+        assert_eq!(catalog.items[0].backup.backup_id, uid(7203));
+        assert_eq!(catalog.items[0].backup.label.as_deref(), Some("nightly"));
+        assert_eq!(
+            (
+                catalog.items[0].backup.entity_count,
+                catalog.items[0].backup.total_bytes
+            ),
+            (2, 300)
+        );
+        assert_eq!(catalog.items[0].backup.datasets.len(), 1);
+        assert_eq!(
+            catalog.items[0].backup.datasets[0].dataset,
+            "notes.documents"
+        );
+        assert_eq!(catalog.items[0].backup.datasets[0].entities, 2);
+        assert_eq!(catalog.items[0].backup.datasets[0].bytes, 300);
+        assert_eq!(catalog.items[1].backup.backup_id, uid(7202));
+
+        let catalog2 = load_backups(&pool, None, 2, 2).await.expect("backups p2");
+        assert_eq!(catalog2.total, 3);
+        assert_eq!(catalog2.items.len(), 1);
+        assert_eq!(catalog2.items[0].backup.backup_id, uid(7201));
+
+        let alice_catalog = load_backups(&pool, Some("alice"), 1, 20)
+            .await
+            .expect("filtered backups");
+        assert_eq!(alice_catalog.total, 2);
+        assert!(alice_catalog.items.iter().all(|row| row.user_id == alice));
+        assert_eq!(
+            load_backups(&pool, Some("zzz"), 1, 20)
+                .await
+                .expect("no match")
+                .total,
+            0
+        );
+
+        // Account detail carries the catalog block (aggregates + newest items).
+        let detail = load_account_detail(&pool, &alice)
+            .await
+            .expect("alice detail");
+        assert_eq!(detail.backups.count, 2);
+        assert_eq!(detail.backups.total_bytes, 150);
+        assert_eq!(detail.backups.items.len(), 2);
+        assert_eq!(detail.backups.items[0].backup_id, uid(7202));
+        assert_eq!(detail.backups.items[1].backup_id, uid(7201));
+        let dave_detail = load_account_detail(&pool, &dave)
+            .await
+            .expect("dave detail");
+        assert_eq!(dave_detail.backups.count, 0);
+        assert_eq!(dave_detail.backups.total_bytes, 0);
+        assert!(dave_detail.backups.items.is_empty());
+
+        // Real wire sample for the console contract (visible with --nocapture).
+        println!(
+            "admin backup page: {}",
+            serde_json::to_string_pretty(&catalog).expect("serialize backup page")
+        );
+        println!(
+            "account detail backups: {}",
+            serde_json::to_string_pretty(&detail.backups).expect("serialize backups block")
+        );
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn account_detail_backup_block_keeps_newest_ten(pool: PgPool) {
+        let account = seed_user(&pool, "many-backups", None).await;
+        let now = Utc::now();
+        for index in 0..11i64 {
+            seed_backup(
+                &pool,
+                &account,
+                &uid(7300 + index as u128),
+                now - chrono::Duration::minutes(index),
+                None,
+                10 + index,
+            )
+            .await;
+        }
+
+        let detail = load_account_detail(&pool, &account).await.expect("detail");
+        assert_eq!(detail.backups.count, 11, "the block counts every row");
+        assert_eq!(detail.backups.total_bytes, 165);
+        assert_eq!(detail.backups.items.len(), 10, "items are capped at 10");
+        assert_eq!(detail.backups.items[0].backup_id, uid(7300));
+        assert_eq!(detail.backups.items[9].backup_id, uid(7309));
+
+        // The overview/account aggregates still see all 11 rows.
+        let overview = load_overview(&pool).await.expect("overview");
+        assert_eq!(overview.totals.backups, 11);
+        assert_eq!(overview.totals.backup_bytes, 165);
+        let accounts = load_accounts(&pool, None, 1, 10).await.expect("accounts");
+        assert_eq!(accounts.items.len(), 1);
+        assert_eq!(
+            (accounts.items[0].backups, accounts.items[0].backup_bytes),
+            (11, 165)
+        );
     }
 }

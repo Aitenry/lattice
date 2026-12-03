@@ -1154,14 +1154,45 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Entity ID": "实体 ID",
   "Forgotten at": "遗忘时间",
 
-  // Backup directory (/data/backups): honest empty state, no fabricated rows
-  "Not enabled yet": "尚未启用",
-  "Account-level backups are a later phase. Until then each device keeps its own local vault; the platform has no backup catalogue to query, so this page stays empty on purpose.":
-    "账号级备份属于后续阶段。在此之前每台设备各自保留本地保险库；平台还没有可查询的备份目录，所以本页有意保持为空。",
-  "Account-level backup directory is not enabled yet": "账号级备份目录尚未启用",
-  "Backups currently live in each device's local vault; this page will list the registered backup set and its footprint once the feature ships. No backup rows are shown because the server does not report any yet.":
-    "备份目前保存在各设备的本地保险库中；功能上线后，此处将展示已登记的备份清单与占用。服务端尚未上报任何备份，因此这里不显示任何备份记录。",
-  "Planned: backup catalogue, ciphertext size and last upload time": "规划中：备份清单、密文大小与最近上传时间",
+  // Backup catalog (/data/backups): registered manifest summaries, never payloads
+  "Created at": "创建时间",
+  "Registered at": "登记时间",
+  "Format": "格式版本",
+  "Label": "标签",
+  "Backup ID": "备份 ID",
+  "Registered backups": "已登记备份",
+  "Matching backups for this search": "按当前搜索匹配的备份数",
+  "Backup manifests registered by devices": "设备登记上来的备份清单",
+  "Backup footprint": "备份占用",
+  "{count} bytes across every registered backup manifest": "全部已登记备份清单合计 {count} 字节",
+  "Manifest size of all registered backups (metadata only, not content)":
+    "全部已登记备份的清单大小（仅元数据，不含内容）",
+  "Manifest size of all registered backups (not content)": "全部已登记备份的清单大小（不含内容）",
+  "Devices contributing": "参与设备",
+  "Distinct devices on the current page (the catalog API has no global device count)":
+    "当前页出现的去重设备数（目录接口没有全局设备数）",
+  "{count} backups": "共 {count} 个备份",
+  "{count} backups · {size}": "{count} 个备份 · {size}",
+  "View all backups": "查看全部备份",
+  "No backups registered yet": "还没有已登记的备份",
+  "No matching backups": "没有匹配的备份",
+  "No backups registered for this account yet": "该账号还没有已登记的备份",
+  "No dataset metadata registered": "暂无数据集清单",
+  "Backup details": "备份详情",
+  "Backup contents are encrypted on the device; the platform only registers the manifest and its footprint.":
+    "备份内容加密保存在设备本地，平台只登记清单与占用。",
+  "Backups are created per device and stored in that device’s local vault. A backup appears here only after the device registers its manifest with the platform; no rows are invented.":
+    "备份由每台设备在本地保险库中创建。只有设备把清单登记到平台后，备份才会出现在这里；本页不会编造任何记录。",
+  "The platform registers the manifest and its footprint only: dataset summary, entity count, size, device and time — never the backup content.":
+    "平台只登记清单与占用：数据集摘要、实体数、大小、设备与时间，从不包含备份内容。",
+  "Registered backups will be listed with device, creation time, dataset summary and size":
+    "已登记的备份会展示设备、创建时间、数据集摘要与大小",
+  "A backup row is a manifest summary the device registered. The backup payload stays encrypted on that device; the platform only knows which datasets it covers, how many entities it holds and how many bytes it occupies.":
+    "备份行是设备登记的清单摘要。备份文件始终加密保存在该设备上；平台只知道它覆盖哪些数据集、包含多少实体、占用多少字节。",
+  "A backup is created on the account’s own device and stays in that device’s local vault. The platform registers only the manifest summary (datasets, entity counts, bytes, device, time) and the total footprint.":
+    "备份在账号自己的设备上创建，并保存在该设备的本地保险库中。平台只登记清单摘要（数据集、实体数、字节数、设备、时间）与总占用。",
+  "Backups are created per device and appear here after that device registers its manifest. Backup contents are encrypted on the device; the platform only registers the manifest and its footprint.":
+    "备份由每台设备创建，并在该设备登记清单后出现在这里。备份内容加密保存在设备本地，平台只登记清单与占用。",
 
   // Glossary: data-platform concepts
   "Entity": "实体",

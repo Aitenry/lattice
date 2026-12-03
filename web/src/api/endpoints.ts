@@ -11,6 +11,7 @@ import type {
   CreateUserReq,
   DataAccountDetail,
   DataAccountRow,
+  DataBackupRow,
   DataDatasetRow,
   DataForgottenRow,
   DataOverview,
@@ -412,6 +413,21 @@ export async function getDataAccount(userId: string): Promise<DataAccountDetail>
   const { data } = await http.get<DataAccountDetail>(
     `/admin/data/accounts/${encodeURIComponent(userId)}`,
   )
+  return data
+}
+
+/**
+ * `GET /v1/admin/data/backups?q=&page=&page_size=`: paged backup catalog, newest first.
+ *
+ * `q` filters by username / display name; the server clamps `page_size` to 1..=200.
+ * Every row is metadata only (manifest summary), never backup content.
+ */
+export async function listDataBackups(params?: {
+  q?: string
+  page?: number
+  page_size?: number
+}): Promise<Paged<DataBackupRow>> {
+  const { data } = await http.get<Paged<DataBackupRow>>('/admin/data/backups', { params })
   return data
 }
 

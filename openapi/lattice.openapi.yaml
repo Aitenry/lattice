@@ -18,15 +18,16 @@ info:
       missing/extra.
     - Value conventions (key names/enums/thresholds/command sets/parameter tables) follow design doc §17; this file only references them.
 
-    ## Coverage (110 HTTP operations + non-HTTP protocol boundaries)
+    ## Coverage (114 HTTP operations + non-HTTP protocol boundaries)
 
     - REST message API: §1 auth, §2 users and devices, §3 conversations, §4 messages, §5 uploads, §7 topics, §9.7 media helpers;
     - REST admin API: §8.1–§8.6 (online/nodes/queues/SSE/metrics/users/devices/search/plugins/formats/config/keys/audit);
     - User-facing plugin hub: §12 (`/v1/hub/*`, 14 operations) plus the admin review plane (`/v1/admin/hub/*`, 3 operations);
-    - Data platform: `/v1/data/*` (capabilities / push / pull / snapshot / forget / key-record), the account-scoped
-      change-stream contract of the desktop client (RFC §5, supplementary to Doc ⑤);
-    - Data-platform console admin read API: `/v1/admin/data/*` (overview / accounts / account detail / datasets / forgotten,
-      5 operations; aggregates only — never payload contents; supplementary to Doc ⑤);
+    - Data platform: `/v1/data/*` (capabilities / push / pull / snapshot / forget / key-record / backup catalog), the
+      account-scoped change-stream contract of the desktop client (RFC §5, supplementary to Doc ⑤). The backup catalog
+      (`/v1/data/backups`) stores metadata-only manifest summaries — never backup payloads, hashes or key material;
+    - Data-platform console admin read API: `/v1/admin/data/*` (overview / accounts / account detail / datasets / backups / forgotten,
+      6 operations; aggregates only — never payload contents; supplementary to Doc ⑤);
     - Probes: §6 (`/v1/health`, `/v1/ready`);
     - WebSocket: `GET /v1/ws` (upgrade plus frame protocol registered in the `x-ws` extension, 13 commands total);
     - The MQTT gateway and internal gRPC **are not HTTP interfaces**; they are registered as top-level `x-mqtt-gateway` / `x-grpc-services`
@@ -1883,13 +1884,106 @@ components:
             4096 UTF-8 bytes (the real record is about 400 bytes); an empty value is `400` and an
             oversized one is `413`.
       example: { record: 'vault1:AAAA...' }
+    DataBackupDataset:
+      type: object
+      required: [dataset, entities, bytes]
+      description: One dataset entry of a backup manifest summary (metadata only; no payloads or hashes).
+      properties:
+        dataset:
+          type: string
+          description: One of the 13 registered dataset ids (`notes.documents`, `settings.app`, …); anything else is `400`.
+        entities:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 4611686018427387904
+          description: Entity count of this dataset inside the backup (client-computed, stored as given).
+        bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 4611686018427387904
+          description: Byte size of this dataset inside the backup (client-computed, stored as given).
+    DataBackupRequest:
+      type: object
+      required: [device_id, created_at, format_version, entity_count, total_bytes, datasets]
+      description: |-
+        Metadata-only manifest summary registered by the client after creating a backup
+        (`PUT /v1/data/backups/{backup_id}`). Never contains payloads, file names, content hashes or
+        key material: only dataset ids with entity counts and byte sizes, the totals the client
+        computed, the creation time and the device. Body cap: 64 KiB (`413` beyond it).
+      properties:
+        device_id: { type: string, maxLength: 128, description: Device that created the backup. }
+        created_at:
+          type: string
+          format: date-time
+          description: Backup creation time (RFC3339). More than 1 day in the future is `400`.
+        format_version:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Backup manifest format version.
+        label:
+          type: [string, 'null']
+          maxLength: 200
+          description: Optional user label (at most 200 characters).
+        entity_count:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 4611686018427387904
+          description: Total entities over the manifest (client-computed, stored as given).
+        total_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 4611686018427387904
+          description: Total bytes over the manifest (client-computed, stored as given).
+        datasets:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items: { $ref: '#/components/schemas/DataBackupDataset' }
+      example:
+        device_id: dev-1
+        created_at: '2026-12-03T09:00:00Z'
+        format_version: 1
+        label: before upgrade
+        entity_count: 12
+        total_bytes: 4096
+        datasets: [ { dataset: notes.documents, entities: 9, bytes: 3000 } ]
+    DataBackupItem:
+      type: object
+      required: [backup_id, device_id, created_at, registered_at, format_version, label, entity_count, total_bytes, datasets]
+      description: One backup catalog row (metadata only; the account plane and the account-detail block share this shape).
+      properties:
+        backup_id: { type: string, format: uuid }
+        device_id: { type: string }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        registered_at: { $ref: '#/components/schemas/Timestamp' }
+        format_version: { type: integer }
+        label: { type: [string, 'null'] }
+        entity_count: { type: integer, format: int64 }
+        total_bytes: { type: integer, format: int64 }
+        datasets:
+          type: array
+          items: { $ref: '#/components/schemas/DataBackupDataset' }
+    DataBackupList:
+      type: object
+      required: [items]
+      description: '`GET /v1/data/backups` (newest `created_at` first, at most 200 items).'
+      properties:
+        items:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/DataBackupItem' }
 
     # ---------------------------------------------------------------- Data-platform console (admin read API)
     # Operator aggregates over the `/v1/data` tables. Payload contents are never returned: the wire
     # shapes carry `bytes = sum(octet_length(payload))` over live heads plus counts and timestamps.
     AdminDataOverviewTotals:
       type: object
-      required: [accounts, entities, bytes, devices, changes]
+      required: [accounts, entities, bytes, devices, changes, backups, backup_bytes]
       description: Platform totals (deleted accounts excluded).
       properties:
         accounts: { type: integer, format: int64, description: Non-deleted accounts with data-platform rows. }
@@ -1900,9 +1994,14 @@ components:
           description: '`sum(octet_length(payload))` over live heads (ciphertext size, never the payload).'
         devices: { type: integer, format: int64, description: Rows in `data_devices`. }
         changes: { type: integer, format: int64, description: Rows in `data_changes` (applied changes + tombstones). }
+        backups: { type: integer, format: int64, description: Rows in `data_backups` (metadata-only catalog entries). }
+        backup_bytes:
+          type: integer
+          format: int64
+          description: '`sum(data_backups.total_bytes)` over those rows (client-computed manifest bytes; never payload totals stored on the platform).'
     AdminDataAccountRow:
       type: object
-      required: [user_id, username, display_name, datasets, entities, bytes, devices, last_activity_at]
+      required: [user_id, username, display_name, datasets, entities, bytes, devices, backups, backup_bytes, last_activity_at]
       description: One account row of the data-platform console (overview top-10 and paged list share this shape).
       properties:
         user_id: { $ref: '#/components/schemas/Ulid' }
@@ -1912,6 +2011,8 @@ components:
         entities: { type: integer, format: int64, description: Live heads (`op = upsert`). }
         bytes: { type: integer, format: int64, description: 'Ciphertext size: `sum(octet_length(payload))` over live heads.' }
         devices: { type: integer, format: int64, description: Data-platform sync devices (`data_devices`). }
+        backups: { type: integer, format: int64, description: Rows in `data_backups` (metadata-only manifest summaries). }
+        backup_bytes: { type: integer, format: int64, description: '`sum(data_backups.total_bytes)` over this account''s catalog entries.' }
         last_activity_at:
           type: [string, 'null']
           format: date-time
@@ -2004,8 +2105,8 @@ components:
           format: date-time
     AdminDataAccountDetail:
       type: object
-      required: [user, totals, datasets, devices, key_record]
-      description: '`GET /v1/admin/data/accounts/{user_id}`.'
+      required: [user, totals, datasets, devices, key_record, backups]
+      description: '`GET /v1/admin/data/accounts/{user_id}` (backups is the metadata-only catalog summary: aggregates plus the newest 10 entries).'
       properties:
         user: { $ref: '#/components/schemas/AdminDataDetailUser' }
         totals: { $ref: '#/components/schemas/AdminDataDetailTotals' }
@@ -2016,6 +2117,40 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AdminDataDetailDevice' }
         key_record: { $ref: '#/components/schemas/AdminDataKeyRecord' }
+        backups: { $ref: '#/components/schemas/AdminDataBackupBlock' }
+    AdminDataBackupItem:
+      type: object
+      required: [user_id, username, backup_id, device_id, created_at, registered_at, format_version, label, entity_count, total_bytes, datasets]
+      description: One operator backup-row (account identity plus the metadata-only catalog item; never payloads or hashes).
+      allOf:
+        - $ref: '#/components/schemas/DataBackupItem'
+        - type: object
+          required: [user_id, username]
+          properties:
+            user_id: { $ref: '#/components/schemas/Ulid' }
+            username: { type: string }
+    AdminDataBackupPage:
+      type: object
+      required: [items, total, page, page_size]
+      description: '`GET /v1/admin/data/backups` page (newest `created_at` first; `q` filters username/display_name with ILIKE).'
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDataBackupItem' }
+        total: { type: integer, format: int64, description: Total matching catalog rows (before paging). }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 200 }
+    AdminDataBackupBlock:
+      type: object
+      required: [count, total_bytes, items]
+      description: Backup catalog summary of one account (metadata only; aggregates over all rows, items are the newest 10).
+      properties:
+        count: { type: integer, format: int64, description: Rows in `data_backups` for this account. }
+        total_bytes: { type: integer, format: int64, description: '`sum(data_backups.total_bytes)` over those rows.' }
+        items:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/DataBackupItem' }
     AdminDataDatasetRow:
       type: object
       required: [dataset, accounts, entities, bytes, last_activity_at]
@@ -4160,6 +4295,44 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
       x-doc-ref: 'data-platform console contract'
 
+  /v1/admin/data/backups:
+    get:
+      tags: [admin, data]
+      operationId: adminDataBackups
+      summary: Paged backup catalog (metadata-only manifest summaries)
+      description: |-
+        Offset-paginated `{items, total, page, page_size}` over `data_backups`, newest `created_at`
+        first. Each item is the account identity (`user_id`, `username`) plus the backup catalog row:
+        `backup_id`, device, creation/registration timestamps, format version, optional label,
+        entity/byte totals and the per-dataset manifest summary. `q` filters `username` /
+        `display_name` with ILIKE (bound pattern only, never interpolated into SQL). Deleted accounts
+        are excluded. Metadata only: backup payloads, file names, content hashes and key material
+        never leave the device.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Keyword over the account's username/display_name (ILIKE).
+          schema: { type: string }
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 20 }
+      responses:
+        '200':
+          description: Backup catalog page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDataBackupPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Format' }
+      x-doc-ref: 'data-platform console contract'
+
   /v1/admin/data/forgotten:
     get:
       tags: [admin, data]
@@ -5015,6 +5188,75 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
       x-doc-ref: 'client RFC §5'
 
+  /v1/data/backups:
+    get:
+      tags: [data]
+      operationId: dataListBackups
+      summary: The account's backup catalog (newest first)
+      description: |-
+        Returns the authenticated account's backup entries, newest `created_at` first, at most 200:
+        `{ "items": [ { backup_id, device_id, created_at, registered_at, format_version, label,
+        entity_count, total_bytes, datasets } ] }`. The catalog is metadata only — the server never
+        receives or returns backup payloads, content hashes or key material, and it only ever shows
+        counts and sizes. Strictly account-scoped: the response never contains another account's
+        rows.
+      responses:
+        '200':
+          description: Backup catalog (newest first, at most 200 items).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataBackupList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+      x-doc-ref: 'client RFC §5'
+
+  /v1/data/backups/{backup_id}:
+    parameters:
+      - name: backup_id
+        in: path
+        required: true
+        description: Client-generated backup id (UUID).
+        schema: { type: string, format: uuid }
+    put:
+      tags: [data]
+      operationId: dataPutBackup
+      summary: Register or replace one backup manifest summary (idempotent)
+      description: |-
+        Registers the metadata-only summary of one backup (`204`, empty body). The row is keyed by
+        `(account, backup_id)`, so registering the same backup id again **replaces** it instead of
+        creating a duplicate. Limits: `backup_id` and `created_at` are validated (the timestamp may
+        be at most 1 day in the future), `datasets` must have 1..=32 entries from the 13 registered
+        dataset ids, `entities`/`bytes` and the totals must be in 0..=2^62, `format_version` in
+        1..=100, `label` at most 200 characters, and the whole body at most 64 KiB. Violations are
+        `400` (size violations `413`). `entity_count`/`total_bytes` are stored exactly as the client
+        computed them from its manifest.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataBackupRequest' }
+      responses:
+        '204': { description: Registered (or replaced); empty body. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+      x-doc-ref: 'client RFC §5'
+      x-idempotency: supported
+    delete:
+      tags: [data]
+      operationId: dataDeleteBackup
+      summary: Delete one backup catalog entry
+      description: |-
+        Deletes one catalog entry. `204` when deleted; `404` when the account has no such backup
+        (the client treats 404 as success). Strictly account-scoped: another account's `backup_id`
+        is unknown here and therefore `404`.
+      responses:
+        '204': { description: Deleted; empty body. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+      x-doc-ref: 'client RFC §5'
+      x-idempotency: supported
+
   /v1/data/entities/{dataset}/{entity_id}:
     parameters:
       - name: dataset
@@ -5140,8 +5382,8 @@ x-openapi-provenance:
     missing/extra between the Doc ⑤ route list and this file. The historical §13 count table (v0.6 basis) has a known gap against the actual §1–§12
     list; the diff script emits count differences as WARN instead of failing.
   coverage:
-    http_operations: 105
-    http_paths: 89
+    http_operations: 114
+    http_paths: 97
     domains:
       probes: 2
       auth: 3
@@ -5150,9 +5392,9 @@ x-openapi-provenance:
       messages: 4
       uploads: 5
       topics: 5
-      admin: 39
+      admin: 46
       media: 5
       hub: 17
-      data: 7
+      data: 10
       ws: 1
     non_http: ['WS 13 commands (x-ws)', 'MQTT topic mapping (x-mqtt-gateway)', 'internal gRPC 6 methods (x-grpc-services)']

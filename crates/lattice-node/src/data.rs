@@ -13,7 +13,10 @@
 //! - `GET    /v1/data/snapshot` — current live heads per dataset;
 //! - `DELETE /v1/data/entities/{dataset}/{entity_id}` — forget one entity forever;
 //! - `GET    /v1/data/key-record` — the account's one opaque vault key escrow record (`404` unset);
-//! - `PUT    /v1/data/key-record` — store that record (opaque, already-encrypted, at most 4 KiB).
+//! - `PUT    /v1/data/key-record` — store that record (opaque, already-encrypted, at most 4 KiB);
+//! - `GET    /v1/data/backups` — the account's backup catalog, newest `created_at` first (max 200);
+//! - `PUT    /v1/data/backups/{backup_id}` — register/replace one backup summary (`204`, idempotent);
+//! - `DELETE /v1/data/backups/{backup_id}` — remove one catalog entry (`404` when unknown).
 //!
 //! Contract invariants (client `ports/cloud.ts` / `sync-engine.ts`)
 //! ---------------------------------------------------------------
@@ -35,6 +38,11 @@
 //! - The vault key escrow record is **opaque**: one row per account, returned verbatim by `GET` and
 //!   never decoded, parsed, compared or logged. `PUT` replaces it (the client guarantees it never
 //!   overwrites an existing escrow without an explicit user action).
+//! - The backup catalog is **metadata only**: each row is the backup manifest summary the client
+//!   computes (dataset list with entity counts and byte sizes, totals, timestamp, device). The server
+//!   never receives payloads, hashes or key material; it validates shape/limits, stores the summary
+//!   and returns it. Registering the same `backup_id` again replaces the row (idempotent), and the
+//!   catalog is strictly account-scoped (another account's `backup_id` is invisible/deletable).
 //!
 //! Device epoch (device DB wipe)
 //! -----------------------------
@@ -52,7 +60,9 @@
 //!
 //! Storage
 //! -------
-//! Tables and indexes are defined in `migrations/0013_data_platform.sql`.
+//! Tables and indexes are defined in `migrations/0013_data_platform.sql` (change stream, heads,
+//! devices, batches, forget markers), `0014_data_key_escrow.sql` (vault key escrow record) and
+//! `0015_data_backups.sql` (backup catalog).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -60,8 +70,9 @@ use std::sync::Arc;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool, Row};
@@ -115,6 +126,20 @@ const MAX_KEY_RECORD_BODY_BYTES: usize = MAX_KEY_RECORD_BYTES + 1024;
 /// payloads are still validated against [`MAX_PAYLOAD_BYTES`].
 const MAX_PUSH_BODY_BYTES: usize = 64 * 1024 * 1024;
 
+/// Maximum number of dataset entries in one backup manifest summary.
+pub const MAX_BACKUP_DATASETS: usize = 32;
+/// Maximum `format_version` accepted for a backup manifest summary.
+pub const MAX_BACKUP_FORMAT_VERSION: i64 = 100;
+/// Maximum length of a backup label (characters, not bytes).
+pub const MAX_BACKUP_LABEL_CHARS: usize = 200;
+/// Upper bound of every backup count / byte value (2^62); keeps signed 64-bit aggregation safe.
+pub const MAX_BACKUP_COUNT: i64 = 1 << 62;
+/// Maximum number of backups returned by `GET /v1/data/backups` (newest first).
+pub const MAX_BACKUP_LIST: i64 = 200;
+/// Whole-request cap for the register body: the summary plus JSON envelope overhead. A maximal
+/// 32-entry manifest is a few KiB, so 64 KiB is generous while still bounding per-request buffering.
+const MAX_BACKUP_BODY_BYTES: usize = 64 * 1024;
+
 /// `sha256:` digest of the empty string: the wire hash of a server-generated tombstone payload.
 /// (`payload`/`payload_hash` stay opaque; this constant is only used for rows the server creates
 /// itself — the client must treat an empty payload with `op = delete` as a tombstone.)
@@ -141,30 +166,51 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/data/entities/:dataset/:entity_id", delete(forget))
         .route(
             "/v1/data/key-record",
-            get(get_key_record).put(put_key_record).layer(DefaultBodyLimit::max(
-                MAX_KEY_RECORD_BODY_BYTES,
-            )),
+            get(get_key_record)
+                .put(put_key_record)
+                .layer(DefaultBodyLimit::max(MAX_KEY_RECORD_BODY_BYTES)),
+        )
+        .route("/v1/data/backups", get(list_backups))
+        .route(
+            "/v1/data/backups/:backup_id",
+            put(put_backup)
+                .delete(delete_backup)
+                .layer(DefaultBodyLimit::max(MAX_BACKUP_BODY_BYTES))
+                .layer(axum::middleware::from_fn(backup_body_guard)),
         )
 }
 
-/// Structured 413 for oversized push bodies (the `DefaultBodyLimit` fallback only emits plain text).
-async fn push_body_guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+/// Structured 413 for oversized request bodies (the `DefaultBodyLimit` fallback only emits plain text).
+async fn body_limit_guard(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+    max: usize,
+    reason: &'static str,
+) -> Response {
     if let Some(len) = req
         .headers()
         .get(axum::http::header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<usize>().ok())
     {
-        if len > MAX_PUSH_BODY_BYTES {
-            let e = LatticeError::too_large(format!(
-                "push body {len} bytes exceeds {MAX_PUSH_BODY_BYTES}"
-            ))
-            .with_reason("push_body")
-            .with_detail("max_bytes", json!(MAX_PUSH_BODY_BYTES));
+        if len > max {
+            let e = LatticeError::too_large(format!("request body {len} bytes exceeds {max}"))
+                .with_reason(reason)
+                .with_detail("max_bytes", json!(max));
             return ApiErr(e).into_response();
         }
     }
     next.run(req).await
+}
+
+/// Structured 413 for an oversized push body (the `DefaultBodyLimit` fallback only emits plain text).
+async fn push_body_guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    body_limit_guard(req, next, MAX_PUSH_BODY_BYTES, "push_body").await
+}
+
+/// Structured 413 for an oversized backup-register body.
+async fn backup_body_guard(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    body_limit_guard(req, next, MAX_BACKUP_BODY_BYTES, "backup_body").await
 }
 
 // ---------------------------------------------------------------------------
@@ -271,10 +317,7 @@ async fn forget(
 ///
 /// `404` when the account has none yet (the client maps that to `null` and may create one after a
 /// sign-in). The body is returned exactly as stored; the server never inspects it.
-async fn get_key_record(
-    State(st): State<Arc<AppState>>,
-    user: AuthUser,
-) -> ApiResult<Response> {
+async fn get_key_record(State(st): State<Arc<AppState>>, user: AuthUser) -> ApiResult<Response> {
     match store_get_key_record(&st.db, &user.user_id)
         .await
         .map_err(DataError::into_api_err)?
@@ -298,6 +341,57 @@ async fn put_key_record(
         .await
         .map_err(DataError::into_api_err)?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `GET /v1/data/backups` — the account's backup catalog, newest `created_at` first (max 200).
+///
+/// Metadata only: dataset ids with entity counts and byte sizes. The server never sees or returns a
+/// backup payload/hash; the client computed the summary from its local manifest.
+async fn list_backups(State(st): State<Arc<AppState>>, user: AuthUser) -> ApiResult<Response> {
+    let items = store_list_backups(&st.db, &user.user_id)
+        .await
+        .map_err(DataError::into_api_err)?;
+    Ok(Json(BackupListResponse { items }).into_response())
+}
+
+/// `PUT /v1/data/backups/{backup_id}` — register/replace one metadata-only backup summary.
+///
+/// Idempotent: the row is keyed by `(account, backup_id)`, so registering the same backup again
+/// replaces it (`registered_at` is refreshed) instead of creating a duplicate. `204` on success.
+/// Validation runs before any database work so a malformed summary never reaches storage.
+async fn put_backup(
+    State(st): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(backup_id): Path<String>,
+    Json(req): Json<PutBackupRequest>,
+) -> ApiResult<Response> {
+    let backup = validate_backup(&backup_id, &req)?;
+    store_put_backup(&st.db, &user.user_id, &backup)
+        .await
+        .map_err(DataError::into_api_err)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// `DELETE /v1/data/backups/{backup_id}` — remove one catalog entry.
+///
+/// `204` when deleted, `404` when the account has no such backup (the client treats 404 as success).
+/// The delete is account-scoped: another account's `backup_id` is unknown here and therefore `404`.
+async fn delete_backup(
+    State(st): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(backup_id): Path<String>,
+) -> ApiResult<Response> {
+    if !is_uuid(&backup_id) {
+        return Err(ApiErr(invalid_field("backup_id", "must be a UUID")));
+    }
+    let deleted = store_delete_backup(&st.db, &user.user_id, &backup_id)
+        .await
+        .map_err(DataError::into_api_err)?;
+    if deleted {
+        Ok(StatusCode::NO_CONTENT.into_response())
+    } else {
+        Err(ApiErr(LatticeError::not_found("backup not found")))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -425,6 +519,51 @@ struct PutKeyRecordRequest {
 #[derive(Debug, Serialize)]
 struct KeyRecordResponse {
     record: String,
+}
+
+/// One dataset entry of a backup manifest summary (`{dataset, entities, bytes}`).
+///
+/// Counts/sizes only: the backup payload, file names and content hashes stay on the device.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct BackupDataset {
+    pub(crate) dataset: String,
+    pub(crate) entities: i64,
+    pub(crate) bytes: i64,
+}
+
+/// `PUT /v1/data/backups/{backup_id}` body: the metadata-only manifest summary.
+///
+/// `created_at` is parsed as a string (not `DateTime`) so a malformed timestamp becomes the platform's
+/// structured `400` body instead of axum's plain-text extractor rejection.
+#[derive(Debug, Deserialize)]
+struct PutBackupRequest {
+    device_id: String,
+    created_at: String,
+    format_version: i64,
+    label: Option<String>,
+    entity_count: i64,
+    total_bytes: i64,
+    datasets: Vec<BackupDataset>,
+}
+
+/// One backup catalog row (`GET /v1/data/backups` item; also the admin-plane base shape).
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct BackupItem {
+    pub(crate) backup_id: String,
+    pub(crate) device_id: String,
+    pub(crate) created_at: DateTime<Utc>,
+    pub(crate) registered_at: DateTime<Utc>,
+    pub(crate) format_version: i32,
+    pub(crate) label: Option<String>,
+    pub(crate) entity_count: i64,
+    pub(crate) total_bytes: i64,
+    pub(crate) datasets: Vec<BackupDataset>,
+}
+
+/// `GET /v1/data/backups` body (`{ "items": [...] }`, newest `created_at` first).
+#[derive(Debug, Serialize)]
+struct BackupListResponse {
+    items: Vec<BackupItem>,
 }
 
 /// Query parameters are parsed as strings so a malformed value becomes a structured `400`
@@ -606,6 +745,89 @@ fn validate_key_record(record: &str) -> Result<(), LatticeError> {
     Ok(())
 }
 
+/// Validated backup-register payload (shape/limits checked, `created_at` normalized to UTC).
+#[derive(Debug)]
+struct ValidBackup {
+    backup_id: String,
+    device_id: String,
+    created_at: DateTime<Utc>,
+    format_version: i32,
+    label: Option<String>,
+    entity_count: i64,
+    total_bytes: i64,
+    datasets: Vec<BackupDataset>,
+}
+
+/// Shape/limit validation of a backup manifest summary.
+///
+/// The summary is metadata only, but it still must be a real manifest: a UUID backup id, 1..=32
+/// entries from the 13 registered datasets, non-negative counts/sizes bounded by 2^62, a
+/// `format_version` in 1..=100, an optional label of at most 200 characters, and a `created_at` no
+/// more than one day in the future. Counts/totals are stored exactly as the client computed them.
+fn validate_backup(backup_id: &str, req: &PutBackupRequest) -> Result<ValidBackup, LatticeError> {
+    if !is_uuid(backup_id) {
+        return Err(invalid_field("backup_id", "must be a UUID"));
+    }
+    if req.device_id.is_empty() || req.device_id.len() > MAX_DEVICE_ID_BYTES {
+        return Err(invalid_field(
+            "device_id",
+            "must be a non-empty string of at most 128 bytes",
+        ));
+    }
+    let created_at = DateTime::parse_from_rfc3339(req.created_at.trim())
+        .map_err(|_| invalid_field("created_at", "must be an RFC3339 timestamp"))?
+        .with_timezone(&Utc);
+    if created_at > Utc::now() + ChronoDuration::days(1) {
+        return Err(invalid_field(
+            "created_at",
+            "must not be more than 1 day in the future",
+        ));
+    }
+    if !(1..=MAX_BACKUP_FORMAT_VERSION).contains(&req.format_version) {
+        return Err(invalid_field("format_version", "must be in 1..=100"));
+    }
+    if let Some(label) = &req.label {
+        if label.chars().count() > MAX_BACKUP_LABEL_CHARS {
+            return Err(invalid_field("label", "must be at most 200 characters"));
+        }
+    }
+    if !(0..=MAX_BACKUP_COUNT).contains(&req.entity_count) {
+        return Err(invalid_field("entity_count", "must be in 0..=2^62"));
+    }
+    if !(0..=MAX_BACKUP_COUNT).contains(&req.total_bytes) {
+        return Err(invalid_field("total_bytes", "must be in 0..=2^62"));
+    }
+    if req.datasets.is_empty() || req.datasets.len() > MAX_BACKUP_DATASETS {
+        return Err(LatticeError::protocol(format!(
+            "invalid datasets: {} entries is not within 1..={MAX_BACKUP_DATASETS}",
+            req.datasets.len()
+        ))
+        .with_reason("datasets")
+        .with_detail("max_datasets", json!(MAX_BACKUP_DATASETS)));
+    }
+    for entry in &req.datasets {
+        if !is_known_dataset(&entry.dataset) {
+            return Err(unknown_dataset(&entry.dataset));
+        }
+        if !(0..=MAX_BACKUP_COUNT).contains(&entry.entities) {
+            return Err(invalid_field("datasets[].entities", "must be in 0..=2^62"));
+        }
+        if !(0..=MAX_BACKUP_COUNT).contains(&entry.bytes) {
+            return Err(invalid_field("datasets[].bytes", "must be in 0..=2^62"));
+        }
+    }
+    Ok(ValidBackup {
+        backup_id: backup_id.to_string(),
+        device_id: req.device_id.clone(),
+        created_at,
+        format_version: req.format_version as i32,
+        label: req.label.clone(),
+        entity_count: req.entity_count,
+        total_bytes: req.total_bytes,
+        datasets: req.datasets.clone(),
+    })
+}
+
 fn parse_pull_query(q: &PullQuery) -> Result<(i64, i64), LatticeError> {
     let cursor = match q.cursor.as_deref() {
         None => 0,
@@ -660,8 +882,10 @@ fn parse_snapshot_datasets(raw: Option<&str>) -> Result<Option<Vec<String>>, Lat
 // ---------------------------------------------------------------------------
 
 /// Storage errors mapped to API errors by the handlers.
+///
+/// Visible to the admin data module, which reuses [`BackupItem::from_row`] for its read models.
 #[derive(Debug)]
-enum DataError {
+pub(crate) enum DataError {
     /// Device batch is not the next one (or a replay whose stored outcome is gone).
     DeviceSequenceGap { expected: i64 },
     /// Storage failure.
@@ -677,7 +901,7 @@ impl From<sqlx::Error> for DataError {
 }
 
 impl DataError {
-    fn into_api_err(self) -> ApiErr {
+    pub(crate) fn into_api_err(self) -> ApiErr {
         match self {
             DataError::Db(error) => ApiErr(error::db(error)),
             DataError::Corrupt(message) => ApiErr(LatticeError::internal(message)),
@@ -1372,6 +1596,96 @@ async fn store_get_key_record(db: &PgPool, account: &str) -> DbResult<Option<Str
     Ok(record)
 }
 
+/// Upsert one backup catalog entry.
+///
+/// The primary key is `(account_id, backup_id)`, so registering the same backup again replaces the
+/// summary (and refreshes `registered_at`) instead of creating a duplicate row. `backup_id` is bound
+/// as text and cast to `uuid`: the crate does not enable sqlx's `uuid` feature, and the wire id is
+/// already validated as a UUID shape by [`validate_backup`].
+async fn store_put_backup(db: &PgPool, account: &str, backup: &ValidBackup) -> DbResult<()> {
+    let datasets = serde_json::to_value(&backup.datasets)
+        .map_err(|error| DataError::Corrupt(format!("backup datasets: {error}")))?;
+    sqlx::query(
+        "insert into data_backups \
+           (account_id, backup_id, device_id, created_at, format_version, label, \
+            entity_count, total_bytes, datasets) \
+         values ($1, $2::text::uuid, $3, $4, $5, $6, $7, $8, $9) \
+         on conflict (account_id, backup_id) do update set \
+           device_id = excluded.device_id, created_at = excluded.created_at, \
+           format_version = excluded.format_version, label = excluded.label, \
+           entity_count = excluded.entity_count, total_bytes = excluded.total_bytes, \
+           datasets = excluded.datasets, registered_at = now()",
+    )
+    .bind(account)
+    .bind(&backup.backup_id)
+    .bind(&backup.device_id)
+    .bind(backup.created_at)
+    .bind(backup.format_version)
+    .bind(backup.label.as_deref())
+    .bind(backup.entity_count)
+    .bind(backup.total_bytes)
+    .bind(datasets)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The account's backup catalog, newest `created_at` first (at most [`MAX_BACKUP_LIST`] rows).
+///
+/// `backup_id` is selected as text because sqlx's `uuid` feature is not enabled; the tie-break keeps
+/// the order deterministic for equal timestamps.
+async fn store_list_backups(db: &PgPool, account: &str) -> DbResult<Vec<BackupItem>> {
+    let rows = sqlx::query(
+        "select backup_id::text as backup_id, device_id, created_at, registered_at, \
+                format_version, label, entity_count, total_bytes, datasets \
+         from data_backups where account_id = $1 \
+         order by created_at desc, backup_id asc \
+         limit $2",
+    )
+    .bind(account)
+    .bind(MAX_BACKUP_LIST)
+    .fetch_all(db)
+    .await?;
+    rows.iter().map(BackupItem::from_row).collect()
+}
+
+/// Delete one account-scoped catalog entry; `false` when the account has no such backup.
+async fn store_delete_backup(db: &PgPool, account: &str, backup_id: &str) -> DbResult<bool> {
+    let result = sqlx::query(
+        "delete from data_backups where account_id = $1 and backup_id = $2::text::uuid",
+    )
+    .bind(account)
+    .bind(backup_id)
+    .execute(db)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+impl BackupItem {
+    /// Decode one row selected with the backup catalog columns
+    /// (`backup_id::text`, `device_id`, `created_at`, `registered_at`, `format_version`, `label`,
+    /// `entity_count`, `total_bytes`, `datasets`).
+    ///
+    /// Shared with the admin data plane: a decode failure is storage corruption (`500`), never a
+    /// client error, because the API validated the JSON before writing it.
+    pub(crate) fn from_row(row: &sqlx::postgres::PgRow) -> DbResult<Self> {
+        let datasets_json: serde_json::Value = row.try_get("datasets")?;
+        let datasets = serde_json::from_value(datasets_json)
+            .map_err(|error| DataError::Corrupt(format!("backup datasets: {error}")))?;
+        Ok(BackupItem {
+            backup_id: row.try_get("backup_id")?,
+            device_id: row.try_get("device_id")?,
+            created_at: row.try_get("created_at")?,
+            registered_at: row.try_get("registered_at")?,
+            format_version: row.try_get("format_version")?,
+            label: row.try_get("label")?,
+            entity_count: row.try_get("entity_count")?,
+            total_bytes: row.try_get("total_bytes")?,
+            datasets,
+        })
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Unit tests (no database)
 // ---------------------------------------------------------------------------
@@ -1637,10 +1951,7 @@ mod tests {
     #[test]
     fn key_record_validation_bounds() {
         // Empty is a protocol error (400).
-        assert_eq!(
-            validate_key_record("").unwrap_err().http_status(),
-            400
-        );
+        assert_eq!(validate_key_record("").unwrap_err().http_status(), 400);
         // Exactly the cap is accepted; one byte more is 413 (client size cap is 4 KiB).
         assert!(validate_key_record(&"x".repeat(MAX_KEY_RECORD_BYTES)).is_ok());
         assert_eq!(
@@ -1674,6 +1985,269 @@ mod tests {
             serde_json::to_value(&response).unwrap(),
             json!({ "record": "opaque-record" })
         );
+    }
+
+    // -- backup catalog: wire + validation ------------------------------------------------------
+
+    fn sample_backup() -> PutBackupRequest {
+        PutBackupRequest {
+            device_id: "dev-1".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            format_version: 1,
+            label: Some("before upgrade".into()),
+            entity_count: 12,
+            total_bytes: 4096,
+            datasets: vec![
+                BackupDataset {
+                    dataset: "notes.documents".into(),
+                    entities: 9,
+                    bytes: 3000,
+                },
+                BackupDataset {
+                    dataset: "settings.app".into(),
+                    entities: 3,
+                    bytes: 1096,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn backup_request_deserialises_the_wire_contract() {
+        // Exactly the documented request body (client contract). `created_at` is parsed by the
+        // validator, not by serde, so this also covers the wire shape independently of the clock.
+        let wire = json!({
+            "device_id": "dev-...",
+            "created_at": "2026-12-03T09:00:00Z",
+            "format_version": 1,
+            "label": "before upgrade",
+            "entity_count": 12,
+            "total_bytes": 4096,
+            "datasets": [ { "dataset": "notes.documents", "entities": 9, "bytes": 3000 } ]
+        });
+        let req: PutBackupRequest =
+            serde_json::from_value(wire).expect("backup register body must deserialize");
+        assert_eq!(req.device_id, "dev-...");
+        assert_eq!(req.created_at, "2026-12-03T09:00:00Z");
+        assert_eq!(req.format_version, 1);
+        assert_eq!(req.label.as_deref(), Some("before upgrade"));
+        assert_eq!((req.entity_count, req.total_bytes), (12, 4096));
+        assert_eq!(req.datasets.len(), 1);
+        assert_eq!(req.datasets[0].dataset, "notes.documents");
+        assert_eq!(req.datasets[0].entities, 9);
+        assert_eq!(req.datasets[0].bytes, 3000);
+        // Unknown fields are tolerated (forward compatibility for additive client fields).
+        let with_extra = json!({
+            "device_id": "dev-1", "created_at": "2026-12-03T09:00:00Z", "format_version": 1,
+            "label": null, "entity_count": 1, "total_bytes": 1,
+            "datasets": [ { "dataset": "notes.documents", "entities": 1, "bytes": 1 } ],
+            "future_field": true
+        });
+        assert!(serde_json::from_value::<PutBackupRequest>(with_extra).is_ok());
+    }
+
+    #[test]
+    fn backup_validation_accepts_a_valid_summary_and_normalizes_time() {
+        let valid = validate_backup(&uid(1), &sample_backup()).expect("valid summary");
+        assert_eq!(valid.backup_id, uid(1));
+        assert_eq!(valid.format_version, 1);
+        assert_eq!(valid.created_at.to_rfc3339(), "2025-01-01T00:00:00+00:00");
+        // Offset timestamps are accepted and normalized to UTC.
+        let mut offset = sample_backup();
+        offset.created_at = "2025-01-01T08:00:00+08:00".into();
+        assert_eq!(
+            validate_backup(&uid(2), &offset)
+                .expect("offset timestamp")
+                .created_at
+                .to_rfc3339(),
+            "2025-01-01T00:00:00+00:00"
+        );
+        // Exactly the caps are accepted.
+        let mut capped = sample_backup();
+        capped.label = Some("é".repeat(MAX_BACKUP_LABEL_CHARS));
+        capped.entity_count = MAX_BACKUP_COUNT;
+        capped.total_bytes = MAX_BACKUP_COUNT;
+        capped.datasets = (0..MAX_BACKUP_DATASETS)
+            .map(|index| BackupDataset {
+                dataset: DATASETS[index % DATASETS.len()].to_string(),
+                entities: MAX_BACKUP_COUNT,
+                bytes: MAX_BACKUP_COUNT,
+            })
+            .collect();
+        assert!(validate_backup(&uid(3), &capped).is_ok());
+        // A missing label is valid, and a timestamp less than a day ahead is still accepted.
+        let mut optional = sample_backup();
+        optional.label = None;
+        optional.created_at = (Utc::now() + ChronoDuration::hours(23)).to_rfc3339();
+        assert!(validate_backup(&uid(4), &optional).is_ok());
+    }
+
+    #[test]
+    fn backup_validation_rejects_contract_violations() {
+        let cases: Vec<(&str, Box<dyn Fn(&mut PutBackupRequest)>, &str)> = vec![
+            (
+                "empty datasets",
+                Box::new(|req| req.datasets.clear()),
+                "reason=datasets",
+            ),
+            (
+                "too many datasets",
+                Box::new(|req| {
+                    req.datasets = (0..=MAX_BACKUP_DATASETS)
+                        .map(|_| BackupDataset {
+                            dataset: "notes.documents".into(),
+                            entities: 1,
+                            bytes: 1,
+                        })
+                        .collect()
+                }),
+                "reason=datasets",
+            ),
+            (
+                "unknown dataset",
+                Box::new(|req| req.datasets[0].dataset = "notes.graph".into()),
+                "reason=dataset",
+            ),
+            (
+                "future created_at",
+                Box::new(|req| {
+                    req.created_at = (Utc::now() + ChronoDuration::days(2)).to_rfc3339()
+                }),
+                "reason=validation",
+            ),
+            (
+                "malformed created_at",
+                Box::new(|req| req.created_at = "yesterday".into()),
+                "reason=validation",
+            ),
+            (
+                "oversized label",
+                Box::new(|req| req.label = Some("x".repeat(MAX_BACKUP_LABEL_CHARS + 1))),
+                "reason=validation",
+            ),
+            (
+                "format_version too low",
+                Box::new(|req| req.format_version = 0),
+                "reason=validation",
+            ),
+            (
+                "format_version too high",
+                Box::new(|req| req.format_version = MAX_BACKUP_FORMAT_VERSION + 1),
+                "reason=validation",
+            ),
+            (
+                "negative entity_count",
+                Box::new(|req| req.entity_count = -1),
+                "reason=validation",
+            ),
+            (
+                "entity_count above 2^62",
+                Box::new(|req| req.entity_count = MAX_BACKUP_COUNT + 1),
+                "reason=validation",
+            ),
+            (
+                "total_bytes above 2^62",
+                Box::new(|req| req.total_bytes = MAX_BACKUP_COUNT + 1),
+                "reason=validation",
+            ),
+            (
+                "dataset entities above 2^62",
+                Box::new(|req| req.datasets[0].entities = MAX_BACKUP_COUNT + 1),
+                "reason=validation",
+            ),
+            (
+                "dataset bytes above 2^62",
+                Box::new(|req| req.datasets[0].bytes = MAX_BACKUP_COUNT + 1),
+                "reason=validation",
+            ),
+            (
+                "empty device_id",
+                Box::new(|req| req.device_id.clear()),
+                "reason=validation",
+            ),
+            (
+                "oversized device_id",
+                Box::new(|req| req.device_id = "d".repeat(MAX_DEVICE_ID_BYTES + 1)),
+                "reason=validation",
+            ),
+        ];
+        for (name, mutate, expected_reason) in cases {
+            let mut req = sample_backup();
+            mutate(&mut req);
+            let error = validate_backup(&uid(10), &req)
+                .err()
+                .unwrap_or_else(|| panic!("{name} must be rejected"));
+            assert_eq!(error.http_status(), 400, "{name}");
+            assert_eq!(
+                error
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.get("reason"))
+                    .and_then(|value| value.as_str()),
+                Some(expected_reason.trim_start_matches("reason=")),
+                "{name}"
+            );
+        }
+        // The path id itself must be a UUID.
+        assert_eq!(
+            validate_backup("not-a-uuid", &sample_backup())
+                .unwrap_err()
+                .http_status(),
+            400
+        );
+    }
+
+    #[test]
+    fn backup_label_limit_is_characters_not_bytes() {
+        // 200 multibyte characters are within the contract even though they exceed 200 bytes.
+        let mut req = sample_backup();
+        req.label = Some("é".repeat(MAX_BACKUP_LABEL_CHARS));
+        assert!(validate_backup(&uid(1), &req).is_ok());
+        req.label = Some("é".repeat(MAX_BACKUP_LABEL_CHARS + 1));
+        assert_eq!(
+            validate_backup(&uid(1), &req).unwrap_err().http_status(),
+            400
+        );
+    }
+
+    #[test]
+    fn backup_list_item_serialises_snake_case_contract() {
+        let item = BackupItem {
+            backup_id: uid(1),
+            device_id: "dev-1".into(),
+            created_at: DateTime::parse_from_rfc3339("2026-12-03T09:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            registered_at: DateTime::parse_from_rfc3339("2026-12-03T10:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            format_version: 1,
+            label: Some("before upgrade".into()),
+            entity_count: 12,
+            total_bytes: 4096,
+            datasets: vec![BackupDataset {
+                dataset: "notes.documents".into(),
+                entities: 9,
+                bytes: 3000,
+            }],
+        };
+        let value = serde_json::to_value(&item).expect("serialize backup item");
+        assert_eq!(value["backup_id"], uid(1));
+        assert_eq!(value["device_id"], "dev-1");
+        assert_eq!(value["created_at"], "2026-12-03T09:00:00Z");
+        assert_eq!(value["registered_at"], "2026-12-03T10:00:00Z");
+        assert_eq!(value["format_version"], 1);
+        assert_eq!(value["label"], "before upgrade");
+        assert_eq!(value["entity_count"], 12);
+        assert_eq!(value["total_bytes"], 4096);
+        assert_eq!(
+            value["datasets"],
+            json!([{ "dataset": "notes.documents", "entities": 9, "bytes": 3000 }])
+        );
+        // A missing label stays an explicit null (the console renders "no label").
+        let mut unlabeled = item;
+        unlabeled.label = None;
+        assert!(serde_json::to_value(&unlabeled).unwrap()["label"].is_null());
     }
 
     #[test]
@@ -2414,7 +2988,6 @@ mod db_tests {
     }
 
     // -- vault key escrow record ----------------------------------------------------------------
-
     #[sqlx::test]
     #[ignore = "requires Postgres (set DATABASE_URL)"]
     async fn key_record_round_trip_is_per_account_and_replaceable(pool: PgPool) {
@@ -2442,11 +3015,12 @@ mod db_tests {
             store_get_key_record(&pool, &account_a).await.unwrap(),
             Some("record-2".to_string())
         );
-        let rows: i64 = sqlx::query_scalar("select count(*) from data_key_records where account_id = $1")
-            .bind(&account_a)
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let rows: i64 =
+            sqlx::query_scalar("select count(*) from data_key_records where account_id = $1")
+                .bind(&account_a)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         assert_eq!(rows, 1);
 
         // Records are independent per account.
@@ -2465,5 +3039,226 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(store_get_key_record(&pool, &account_a).await.unwrap(), None);
+    }
+
+    // -- backup catalog -------------------------------------------------------------------------
+
+    /// One valid register payload for the direct store-layer tests.
+    fn catalog_entry(
+        backup_id: &str,
+        created_at: DateTime<Utc>,
+        label: Option<&str>,
+        entity_count: i64,
+        total_bytes: i64,
+    ) -> ValidBackup {
+        ValidBackup {
+            backup_id: backup_id.into(),
+            device_id: "device-a".into(),
+            created_at,
+            format_version: 1,
+            label: label.map(str::to_string),
+            entity_count,
+            total_bytes,
+            datasets: vec![BackupDataset {
+                dataset: "notes.documents".into(),
+                entities: entity_count,
+                bytes: total_bytes,
+            }],
+        }
+    }
+
+    async fn count_backups(pool: &PgPool, account: &str) -> i64 {
+        sqlx::query_scalar("select count(*) from data_backups where account_id = $1")
+            .bind(account)
+            .fetch_one(pool)
+            .await
+            .expect("count backups")
+    }
+
+    /// One structurally valid register body (the cases below mutate exactly one field).
+    fn register_request() -> PutBackupRequest {
+        PutBackupRequest {
+            device_id: "device-a".into(),
+            created_at: "2025-01-01T00:00:00Z".into(),
+            format_version: 1,
+            label: Some("label".into()),
+            entity_count: 12,
+            total_bytes: 4096,
+            datasets: vec![BackupDataset {
+                dataset: "notes.documents".into(),
+                entities: 9,
+                bytes: 3000,
+            }],
+        }
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn backup_validation_rejections_never_write_a_row(pool: PgPool) {
+        let account = seed_account(&pool).await;
+        let mut cases: Vec<(&str, PutBackupRequest)> = Vec::new();
+
+        let mut unknown_dataset = register_request();
+        unknown_dataset.datasets[0].dataset = "notes.graph".into();
+        cases.push(("unknown dataset", unknown_dataset));
+
+        let mut too_many = register_request();
+        too_many.datasets = (0..=MAX_BACKUP_DATASETS)
+            .map(|_| BackupDataset {
+                dataset: "notes.documents".into(),
+                entities: 1,
+                bytes: 1,
+            })
+            .collect();
+        cases.push(("too many datasets", too_many));
+
+        let mut future = register_request();
+        future.created_at = (Utc::now() + ChronoDuration::days(2)).to_rfc3339();
+        cases.push(("future created_at", future));
+
+        let mut oversized_label = register_request();
+        oversized_label.label = Some("é".repeat(MAX_BACKUP_LABEL_CHARS + 1));
+        cases.push(("oversized label", oversized_label));
+
+        for (name, req) in cases {
+            let error = validate_backup(&uid(7200), &req)
+                .err()
+                .unwrap_or_else(|| panic!("{name} must be rejected"));
+            assert_eq!(error.http_status(), 400, "{name}");
+            // Validation runs before any database work: nothing was written.
+            assert_eq!(count_backups(&pool, &account).await, 0, "{name}");
+        }
+
+        // The same account can still register a valid summary afterwards.
+        let valid = validate_backup(&uid(7200), &register_request()).expect("valid summary");
+        store_put_backup(&pool, &account, &valid).await.unwrap();
+        assert_eq!(count_backups(&pool, &account).await, 1);
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn backup_register_list_replace_and_delete_round_trip(pool: PgPool) {
+        let account = seed_account(&pool).await;
+        let now = Utc::now();
+
+        // Register → list.
+        let older = catalog_entry(
+            &uid(7001),
+            now - ChronoDuration::hours(2),
+            Some("older"),
+            12,
+            4096,
+        );
+        store_put_backup(&pool, &account, &older).await.unwrap();
+        assert_eq!(count_backups(&pool, &account).await, 1);
+        let items = store_list_backups(&pool, &account).await.unwrap();
+        assert_eq!(items.len(), 1);
+        let item = &items[0];
+        assert_eq!(item.backup_id, uid(7001));
+        assert_eq!(item.device_id, "device-a");
+        assert_eq!(item.format_version, 1);
+        assert_eq!(item.label.as_deref(), Some("older"));
+        assert_eq!((item.entity_count, item.total_bytes), (12, 4096));
+        assert_eq!(item.datasets, older.datasets);
+        assert!(item.registered_at >= item.created_at);
+
+        // Registering the same backup id again replaces the row: still exactly one row.
+        let replacement = catalog_entry(&uid(7001), now - ChronoDuration::hours(1), None, 7, 2048);
+        store_put_backup(&pool, &account, &replacement)
+            .await
+            .unwrap();
+        assert_eq!(count_backups(&pool, &account).await, 1);
+        let items = store_list_backups(&pool, &account).await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].label, None);
+        assert_eq!((items[0].entity_count, items[0].total_bytes), (7, 2048));
+        assert_eq!(
+            items[0].created_at.timestamp_millis(),
+            replacement.created_at.timestamp_millis()
+        );
+
+        // Newest `created_at` first, regardless of registration order.
+        let newest = catalog_entry(&uid(7002), now, Some("newest"), 1, 10);
+        store_put_backup(&pool, &account, &newest).await.unwrap();
+        let items = store_list_backups(&pool, &account).await.unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.backup_id.as_str())
+                .collect::<Vec<_>>(),
+            vec![uid(7002).as_str(), uid(7001).as_str()]
+        );
+
+        // Real wire sample for the client/console contract (visible with --nocapture).
+        println!(
+            "backup list: {}",
+            serde_json::to_string_pretty(&BackupListResponse { items })
+                .expect("serialize backup list")
+        );
+
+        // Delete: unknown → false (handler 404), known → true (handler 204), repeat → false.
+        assert!(!store_delete_backup(&pool, &account, &uid(9999))
+            .await
+            .unwrap());
+        assert!(store_delete_backup(&pool, &account, &uid(7002))
+            .await
+            .unwrap());
+        assert_eq!(count_backups(&pool, &account).await, 1);
+        assert!(!store_delete_backup(&pool, &account, &uid(7002))
+            .await
+            .unwrap());
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn backup_catalog_is_account_scoped(pool: PgPool) {
+        let alice = seed_account(&pool).await;
+        let bob = seed_account(&pool).await;
+        store_put_backup(
+            &pool,
+            &alice,
+            &catalog_entry(
+                &uid(7101),
+                Utc::now() - ChronoDuration::minutes(5),
+                Some("alice"),
+                2,
+                20,
+            ),
+        )
+        .await
+        .unwrap();
+
+        // Bob neither sees nor can delete Alice's backup (the handler maps both to 404).
+        assert!(store_list_backups(&pool, &bob).await.unwrap().is_empty());
+        assert!(!store_delete_backup(&pool, &bob, &uid(7101)).await.unwrap());
+        assert_eq!(store_list_backups(&pool, &alice).await.unwrap().len(), 1);
+
+        // The same backup id under another account is an independent row.
+        store_put_backup(
+            &pool,
+            &bob,
+            &catalog_entry(&uid(7101), Utc::now(), None, 1, 1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(count_backups(&pool, &alice).await, 1);
+        assert_eq!(count_backups(&pool, &bob).await, 1);
+        assert_eq!(store_list_backups(&pool, &alice).await.unwrap().len(), 1);
+        assert_eq!(store_list_backups(&pool, &bob).await.unwrap().len(), 1);
+
+        // Deleting Alice's row (she still owns it) leaves Bob's row untouched.
+        assert!(store_delete_backup(&pool, &alice, &uid(7101))
+            .await
+            .unwrap());
+        assert!(store_list_backups(&pool, &alice).await.unwrap().is_empty());
+        assert_eq!(store_list_backups(&pool, &bob).await.unwrap().len(), 1);
+
+        // Purging the account cascades its catalog away.
+        sqlx::query("delete from users where id = $1")
+            .bind(&bob)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count_backups(&pool, &bob).await, 0);
     }
 }

@@ -71,13 +71,13 @@ The console is **three levels deep everywhere: group → subgroup → page**. Th
 
 | Group / subgroup | Page | Route | Access | Purpose |
 | --- | --- | --- | --- | --- |
-| Data platform / Storage | Data overview | `/data` | admin, ops | Platform totals (accounts, entities, ciphertext bytes, devices, changes), dataset table, top accounts; refresh + error/empty states |
-| Data platform / Storage | Account data | `/data/accounts` | admin, ops | Searchable, server-paged account footprint list; row click opens the account detail |
-| Data platform / Storage | Account detail | `/data/accounts/:id` | admin, ops | Dataset breakdown, device cursors, escrowed key-record status, totals |
+| Data platform / Storage | Data overview | `/data` | admin, ops | Platform totals (accounts, entities, ciphertext bytes, devices, changes, backups, backup bytes), dataset table, top accounts with backup counts; refresh + error/empty states |
+| Data platform / Storage | Account data | `/data/accounts` | admin, ops | Searchable, server-paged account footprint list (including backup count and backup bytes); row click opens the account detail |
+| Data platform / Storage | Account detail | `/data/accounts/:id` | admin, ops | Dataset breakdown, device cursors, escrowed key-record status, totals, and the newest registered backups |
 | Data platform / Storage | Datasets | `/data/datasets` | admin, ops | Every dataset with its accounts, entities, ciphertext bytes and last activity |
 | Data platform / Sync | Devices & cursors | `/data/devices` | admin, ops | Per-account device counts; per-device `device_seq`/cursor rows live in the account detail (the contract has no global device list) |
 | Data platform / Sync | Forgotten records | `/data/forgotten` | admin, ops | Paged tombstones: dataset, opaque entity ID, account, time |
-| Data platform / Backups | Backup directory | `/data/backups` | admin, ops | Honest empty state: account-level backups are not enabled yet (device-local vaults only) |
+| Data platform / Backups | Backup directory | `/data/backups` | admin, ops | Searchable, server-paged catalog of registered backup manifests (account, device, creation time, format, dataset summary, entity count, size, label) with a per-dataset detail drawer; manifest metadata only, never backup content |
 | Operations / Services | Dashboard | `/overview` | admin, ops | Live online counts, node health, dependency health over SSE, with REST polling only as a fallback |
 | Plugins / Repository | Plugin repository | `/hub` | admin, ops, user | Browse, publish, download, install, and manage desktop plugins |
 | Plugins / Repository | Plugin review | `/hub-review` | admin | Approve or reject submitted plugin versions |
@@ -169,7 +169,7 @@ Media recordings remain ops/admin-only: the recording index has no participant a
 `npm run verify` performs the TypeScript check and the production build. For UI changes, also verify the following manually against a running dev stack:
 
 1. Sign in as each role and confirm the visible menu matches the permissions table (admin/ops: all seven groups; user: Plugins, Messaging and Users & devices only).
-2. Open the data platform (`/data`, `/data/accounts`, one account detail, `/data/datasets`, `/data/forgotten`) with a seeded account and confirm the ciphertext counts render, every page has loading/error/empty states, and no content view is reachable; `/data/backups` must stay an honest empty state.
+2. Open the data platform (`/data`, `/data/accounts`, one account detail, `/data/datasets`, `/data/forgotten`, `/data/backups`) with a seeded account and confirm the ciphertext counts render, every page has loading/error/empty states, and no content view is reachable; `/data/backups` lists the registered manifest summaries and keeps its honest empty state when nothing has been registered.
 3. Open the dashboard (`/overview`) and confirm online, node, and dependency blocks update over SSE without a page reload.
 4. Load every list page at 1440×900 and 1280×800 and confirm no horizontal scrolling and no clipped columns.
 5. Toggle light and dark themes and confirm every surface and status colour remains readable.
@@ -178,7 +178,7 @@ Media recordings remain ops/admin-only: the recording index has no participant a
 
 ## Current scope
 
-- The data platform area is read-only: it reports ciphertext footprints, entity/dataset counts and sync cursors. Account-level backup upload is a later phase, so `/data/backups` is an honest empty state and the API call does not exist yet.
+- The data platform area is read-only: it reports ciphertext footprints, entity/dataset counts, sync cursors and backup catalog manifests. Backups are created and stored on the device; the platform registers metadata only (dataset summary, entity count, bytes, device, time), so the console can list and size backups but never read or download their content.
 - Plugin data snapshots are not browsable from the console: the plugin hub shows install, version and review metadata only.
 - Message content is not shown; only metadata and delivery state are available in zero-knowledge mode.
 - Media recordings support metadata, manifest, and full-segment download. There is no in-browser playback or MP4/OGG packaging because the server stores raw segments without transcoding.

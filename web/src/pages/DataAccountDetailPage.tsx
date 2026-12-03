@@ -7,9 +7,12 @@ import type {
   DataAccountDatasetRow,
   DataAccountDeviceRow,
   DataAccountDetail,
+  DataBackupDataset,
+  DataBackupItem,
 } from '@/api/types'
 import { HelpTip } from '@/components/HelpTip'
 import { useI18n } from '@/i18n'
+import { datasetSummary, truncateMiddle } from '@/lib/backups'
 import { errText } from '@/lib/errors'
 import { fmtBytes, fmtRelative, fmtTime } from '@/lib/format'
 
@@ -58,6 +61,8 @@ export default function DataAccountDetailPage() {
   const totals = detail?.totals
   const datasets = detail?.datasets ?? []
   const devices = detail?.devices ?? []
+  const backups = detail?.backups
+  const backupItems = backups?.items ?? []
   const keyPresent = Boolean(detail?.key_record?.present)
 
   return (
@@ -154,6 +159,122 @@ export default function DataAccountDetailPage() {
               <div className="metric-hint">{t('Entities removed from the sync layer')}</div>
             </div>
           </div>
+
+          <section className="panel" style={{ marginTop: 16 }}>
+            <div className="panel-head">
+              <span className="panel-title">
+                {t('Backups')}
+                <HelpTip
+                  title={t(
+                    'A backup is created on the account’s own device and stays in that device’s local vault. The platform registers only the manifest summary (datasets, entity counts, bytes, device, time) and the total footprint.',
+                  )}
+                />
+              </span>
+              <Space size={12}>
+                <span className="panel-sub">
+                  {backups
+                    ? t('{count} backups · {size}', {
+                        count: backups.count.toLocaleString(),
+                        size: fmtBytes(backups.total_bytes),
+                      })
+                    : '—'}
+                </span>
+                {identity?.username && (
+                  <Typography.Link
+                    onClick={() => nav(`/data/backups?q=${encodeURIComponent(identity.username ?? '')}`)}
+                  >
+                    {t('View all backups')}
+                  </Typography.Link>
+                )}
+              </Space>
+            </div>
+            <Table<DataBackupItem>
+              size="small"
+              rowKey="backup_id"
+              loading={loading}
+              dataSource={backupItems}
+              pagination={false}
+              locale={{
+                emptyText: (
+                  <Empty
+                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                    description={
+                      <Space direction="vertical" size={6} style={{ maxWidth: 520, paddingBottom: 12 }}>
+                        <Typography.Text strong style={{ fontSize: 13 }}>
+                          {t('No backups registered for this account yet')}
+                        </Typography.Text>
+                        <Typography.Text type="secondary" style={{ fontSize: 12, lineHeight: 1.7 }}>
+                          {t(
+                            'Backups are created per device and appear here after that device registers its manifest. Backup contents are encrypted on the device; the platform only registers the manifest and its footprint.',
+                          )}
+                        </Typography.Text>
+                      </Space>
+                    }
+                  />
+                ),
+              }}
+              columns={[
+                {
+                  title: t('Created at'),
+                  dataIndex: 'created_at',
+                  width: 120,
+                  render: (v: string) => (
+                    <Tooltip title={fmtTime(v)}>
+                      <span>{fmtRelative(v)}</span>
+                    </Tooltip>
+                  ),
+                },
+                {
+                  title: t('Device'),
+                  dataIndex: 'device_id',
+                  width: 168,
+                  render: (v: string) => (
+                    <Tooltip title={v}>
+                      <span className="table-id">{truncateMiddle(v)}</span>
+                    </Tooltip>
+                  ),
+                },
+                {
+                  title: t('Datasets'),
+                  dataIndex: 'datasets',
+                  render: (v: DataBackupDataset[]) => (
+                    <Tooltip title={v.map((d) => `${d.dataset} ×${d.entities.toLocaleString()}`).join(', ')}>
+                      <span className="cell-sub">{datasetSummary(v)}</span>
+                    </Tooltip>
+                  ),
+                },
+                {
+                  title: t('Entities'),
+                  dataIndex: 'entity_count',
+                  width: 90,
+                  render: (v: number) => v.toLocaleString(),
+                },
+                {
+                  title: t('Size'),
+                  dataIndex: 'total_bytes',
+                  width: 100,
+                  render: (v: number) => (
+                    <Tooltip title={t('{count} bytes (ciphertext only)', { count: v.toLocaleString() })}>
+                      <span>{fmtBytes(v)}</span>
+                    </Tooltip>
+                  ),
+                },
+                {
+                  title: t('Label'),
+                  dataIndex: 'label',
+                  width: 140,
+                  render: (v: string | null) =>
+                    v ? (
+                      <Tooltip title={v}>
+                        <span className="cell-title">{v}</span>
+                      </Tooltip>
+                    ) : (
+                      <Typography.Text type="secondary">—</Typography.Text>
+                    ),
+                },
+              ]}
+            />
+          </section>
 
           <div className="split-2" style={{ marginTop: 16 }}>
             <section className="panel">

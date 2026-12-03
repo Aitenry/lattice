@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Alert, Button, Card, Empty, Spin, Table, Tooltip, Typography } from 'antd'
-import { ApiOutlined, CloudServerOutlined, DatabaseOutlined, FieldTimeOutlined, ReloadOutlined, TeamOutlined } from '@ant-design/icons'
+import {
+  ApiOutlined,
+  CloudServerOutlined,
+  CloudUploadOutlined,
+  DatabaseOutlined,
+  FieldTimeOutlined,
+  ReloadOutlined,
+  TeamOutlined,
+} from '@ant-design/icons'
+import { useNavigate } from 'react-router-dom'
 import { getDataOverview } from '@/api/endpoints'
 import type { DataAccountRow, DataOverview, DataOverviewDatasetRow } from '@/api/types'
 import { HelpTip } from '@/components/HelpTip'
@@ -21,6 +30,7 @@ import { fmtBytes, fmtRelative, fmtTime } from '@/lib/format'
  */
 export default function DataOverviewPage() {
   const { t } = useI18n()
+  const nav = useNavigate()
   const [overview, setOverview] = useState<DataOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -74,7 +84,8 @@ export default function DataOverviewPage() {
 
         <div className="card-scroll">
           <Spin spinning={loading}>
-            <div className="metric-strip">
+            {/* 7 metrics: a slightly narrower min column keeps them on one row on a desktop viewport */}
+            <div className="metric-strip" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(146px, 1fr))' }}>
               <div className="metric-cell">
                 <div className="metric-head">
                   <span>{t('Accounts')}</span>
@@ -122,6 +133,33 @@ export default function DataOverviewPage() {
                 </div>
                 <div className="metric-value">{totals ? totals.changes.toLocaleString() : '—'}</div>
                 <div className="metric-hint">{t('Sync changes recorded, deletions included')}</div>
+              </div>
+              <div className="metric-cell">
+                <div className="metric-head">
+                  <span>{t('Backups')}</span>
+                  <CloudUploadOutlined />
+                </div>
+                <div className="metric-value">{totals ? totals.backups.toLocaleString() : '—'}</div>
+                <div className="metric-hint">{t('Backup manifests registered by devices')}</div>
+              </div>
+              <div className="metric-cell">
+                <div className="metric-head">
+                  <span>{t('Backup footprint')}</span>
+                </div>
+                <div className="metric-value">
+                  {totals ? (
+                    <Tooltip
+                      title={t('{count} bytes across every registered backup manifest', {
+                        count: totals.backup_bytes.toLocaleString(),
+                      })}
+                    >
+                      <span>{fmtBytes(totals.backup_bytes)}</span>
+                    </Tooltip>
+                  ) : (
+                    '—'
+                  )}
+                </div>
+                <div className="metric-hint">{t('Manifest size of all registered backups (not content)')}</div>
               </div>
             </div>
 
@@ -218,13 +256,32 @@ export default function DataOverviewPage() {
                     {
                       title: t('Ciphertext bytes'),
                       dataIndex: 'bytes',
-                      width: 126,
+                      width: 116,
                       render: (v: number) => fmtBytes(v),
+                    },
+                    {
+                      title: t('Backups'),
+                      dataIndex: 'backups',
+                      width: 86,
+                      render: (v: number, r) => (
+                        <Tooltip
+                          title={t('{count} backups · {size}', {
+                            count: v.toLocaleString(),
+                            size: fmtBytes(r.backup_bytes),
+                          })}
+                        >
+                          <Typography.Link
+                            onClick={() => nav(`/data/accounts/${encodeURIComponent(r.user_id)}`)}
+                          >
+                            {v.toLocaleString()}
+                          </Typography.Link>
+                        </Tooltip>
+                      ),
                     },
                     {
                       title: t('Last activity'),
                       dataIndex: 'last_activity_at',
-                      width: 120,
+                      width: 112,
                       render: (v: string | null) =>
                         v ? (
                           <Tooltip title={fmtTime(v)}>
