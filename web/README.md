@@ -191,7 +191,7 @@ changes, also verify the following manually against a running dev stack:
 ## Current scope
 
 - The data platform area is read-only: it reports ciphertext footprints, entity/dataset counts, sync cursors, forgotten markers and backup catalog manifests. Backups are created and stored on the device; the platform registers metadata only (dataset summary, entity count, bytes, device, time), so the console can list and size backups but never read or download their content. Catalog rows are written by devices through `/v1/data/backups`, so they are as fresh as the devices' registration/unregistration (local retention can leave stale rows; the server has no expiry).
-- Plugin data snapshots are not browsable from the console: the plugin hub shows install, version and review metadata only.
+- Plugin data snapshots are not browsable from the console: the plugin hub shows install, version and review metadata only. Synced plugin data never reaches the hub — the desktop writes it as the `plugins.state` dataset through `/v1/data` (encrypted, opaque to this server), so there is nothing plugin-data-shaped to browse or expose here.
 - Message content is not shown; only metadata and delivery state are available in zero-knowledge mode.
 - Media recordings support metadata, manifest, and full-segment download. There is no in-browser playback or MP4/OGG packaging because the server stores raw segments without transcoding.
 - Key rotation shows the accepted state and the dual-key window; it does not poll for completion.

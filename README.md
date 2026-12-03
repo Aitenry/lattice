@@ -110,8 +110,12 @@ not implemented here.
 
 - A user-facing distribution plane at `/v1/hub/*` (17 operations): catalog, publish (metadata plus
   raw bytes), versions, source archives, downloads, install records, statistics, and admin review.
-- SHA-256 verified packages, per-version source archives, cross-device install records, and
-  optimistic `data_rev` conflict detection (`409`, never silently overwritten).
+- SHA-256 verified packages, per-version source archives and cross-device install records (version,
+  enabled state, device id). Plugin **data** is not exchanged here any more: the shipped desktop
+  client syncs it through the data platform's `/v1/data` API as the `plugins.state` dataset, and the
+  install-record handlers only send/receive install metadata from its point of view. The older
+  `data` / `data_rev` / `include_data` install-record fields remain in the API for compatibility with
+  clients that predate the retirement; they are not part of the current desktop flow.
 
 ### Data platform
 
