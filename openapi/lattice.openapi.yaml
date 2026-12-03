@@ -18,11 +18,13 @@ info:
       missing/extra.
     - Value conventions (key names/enums/thresholds/command sets/parameter tables) follow design doc §17; this file only references them.
 
-    ## Coverage (97 HTTP operations + non-HTTP protocol boundaries)
+    ## Coverage (103 HTTP operations + non-HTTP protocol boundaries)
 
     - REST message API: §1 auth, §2 users and devices, §3 conversations, §4 messages, §5 uploads, §7 topics, §9.7 media helpers;
     - REST admin API: §8.1–§8.6 (online/nodes/queues/SSE/metrics/users/devices/search/plugins/formats/config/keys/audit);
     - User-facing plugin hub: §12 (`/v1/hub/*`, 14 operations) plus the admin review plane (`/v1/admin/hub/*`, 3 operations);
+    - Data platform: `/v1/data/*` (capabilities / push / pull / snapshot / forget), the account-scoped
+      change-stream contract of the desktop client (RFC §5, supplementary to Doc ⑤);
     - Probes: §6 (`/v1/health`, `/v1/ready`);
     - WebSocket: `GET /v1/ws` (upgrade plus frame protocol registered in the `x-ws` extension, 13 commands total);
     - The MQTT gateway and internal gRPC **are not HTTP interfaces**; they are registered as top-level `x-mqtt-gateway` / `x-grpc-services`
@@ -82,6 +84,8 @@ tags:
     description: Media helpers (TURN short-lived credentials, recording search) · ⑤ §9.7
   - name: hub
     description: User-facing plugin hub (catalog / publishing / uploads / install records / stats) · ⑤ §12
+  - name: data
+    description: Account-scoped data platform for the desktop client (`/v1/data` change stream, snapshot, forget) · client RFC §5
   - name: ws
     description: WebSocket main-channel upgrade endpoint (frame protocol in x-ws) · ⑤ §9
 
@@ -1714,6 +1718,154 @@ components:
               plugin_id: { type: string }
               version: { type: string }
               published_at: { $ref: '#/components/schemas/Timestamp' }
+
+    # ------------------------------------------------------------------ Data platform (`/v1/data`, client RFC §5)
+    DataCapabilities:
+      type: object
+      required: [data_api_version]
+      properties:
+        data_api_version:
+          type: integer
+          description: |-
+            Data-API contract version (`1`). The desktop client treats a `404`/`501` from
+            `/v1/data/capabilities` as version `0` ("server too old") and keeps local features only.
+      example: { data_api_version: 1 }
+    DataRemoteChange:
+      type: object
+      required: [seq, dataset, entity_id, op, hlc, payload, payload_hash]
+      description: One stored change (pull stream item, snapshot entity, or a conflict's remote head).
+      properties:
+        seq:
+          type: integer
+          format: int64
+          description: Dense per-account change sequence (starts at 1, contiguous).
+        dataset:
+          type: string
+          description: One of the 13 registered dataset ids (`notes.documents`, `settings.app`, …).
+        entity_id: { type: string, format: uuid }
+        op: { type: string, enum: [upsert, delete] }
+        hlc:
+          type: string
+          description: 'Hybrid logical clock: `<wall_ms>:<counter>:<device_id>`.'
+        payload:
+          type: string
+          description: |-
+            Opaque client payload (end-to-end encrypted envelope, or canonical JSON in plain mode). The
+            server stores and returns it verbatim and never decodes, parses or logs it.
+            A server-generated forget tombstone carries an empty payload with `op: delete`.
+        payload_hash:
+          type: string
+          description: Opaque `sha256:<hex>` digest of the payload (never interpreted by the server).
+    DataPushChange:
+      type: object
+      required: [op_id, dataset, entity_id, op, base_cursor, hlc, payload, payload_hash]
+      properties:
+        op_id:
+          type: string
+          format: uuid
+          description: Client idempotency key; unique per account (re-use → `duplicates`).
+        dataset:
+          type: string
+          description: Must be one of the 13 registered dataset ids, otherwise `400`.
+        entity_id: { type: string, format: uuid }
+        op: { type: string, enum: [upsert, delete] }
+        base_cursor:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Account cursor the edit was based on; `0` for a new entity.
+        hlc: { type: string, maxLength: 128 }
+        payload: { type: string, description: Opaque payload, at most 1MiB of UTF-8 bytes (otherwise `413`). }
+        payload_hash: { type: string, description: 'Opaque `sha256:<hex>` digest of the payload.' }
+    DataPushRequest:
+      type: object
+      required: [device_id, device_seq, changes]
+      properties:
+        device_id: { type: string, maxLength: 128, description: Client device id (uuid-ish, not necessarily a UUID). }
+        device_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |-
+            One-based, strictly consecutive batch number per device. The server expects
+            `device_seq == last_device_seq + 1`; otherwise `409 device_sequence_gap`.
+            **Device epoch:** when a client database is wiped, `device_seq` restarts at `1` while the
+            server still remembers a larger value. A batch with `device_seq = 1` whose `op_id`s are
+            all unknown starts a new device epoch (the server resets its per-device sequence and
+            applies the batch normally); old stored outcomes keep their epoch namespace.
+        changes:
+          type: array
+          maxItems: 500
+          items: { $ref: '#/components/schemas/DataPushChange' }
+    DataConflict:
+      type: object
+      required: [op_id, dataset, entity_id, server_cursor, remote]
+      description: |-
+        The change was **not applied**: the entity's current head is newer than `base_cursor`. The client
+        resolves with the dataset merge policy and pushes the merged change with `server_cursor` as base.
+      properties:
+        op_id: { type: string }
+        dataset: { type: string }
+        entity_id: { type: string }
+        server_cursor: { type: integer, format: int64, description: Head `seq`, to use as the next `base_cursor`. }
+        remote: { $ref: '#/components/schemas/DataRemoteChange' }
+    DataPushResult:
+      type: object
+      required: [acked, duplicates, conflicts, cursor]
+      description: |-
+        Per-batch outcome. Replaying an already-processed `device_seq` returns the **stored** outcome
+        (acked, duplicates and conflicts) so a lost response cannot lose a conflict.
+      properties:
+        acked:
+          type: array
+          items: { type: string }
+          description: Applied changes; a re-push of a forgotten entity is also acknowledged here.
+        duplicates:
+          type: array
+          items: { type: string }
+          description: Changes whose `op_id` was already applied for this account.
+        conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/DataConflict' }
+        cursor: { type: integer, format: int64, description: Current account `seq` after the batch. }
+    DataDeviceSequenceGap:
+      type: object
+      required: [code, expected]
+      description: '`409` body for an out-of-order batch; the client replays the persisted batch.'
+      properties:
+        code: { type: string, enum: [device_sequence_gap] }
+        expected: { type: integer, format: int64, description: The `device_seq` the server expects next. }
+    DataPullPage:
+      type: object
+      required: [changes, cursor, has_more, min_cursor]
+      properties:
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/DataRemoteChange' }
+        cursor:
+          type: integer
+          format: int64
+          description: '`seq` of the last returned change, or the input cursor for an empty page.'
+        has_more: { type: boolean }
+        min_cursor:
+          type: integer
+          format: int64
+          description: Oldest retained `seq` for this account (`0` when it has no changes yet).
+    DataSnapshot:
+      type: object
+      required: [entities, cursor]
+      description: Live current state; deletions (and forgotten entities) are omitted because a snapshot has no history.
+      properties:
+        entities:
+          type: object
+          description: 'Dataset id → current heads (`op: upsert` only).'
+          additionalProperties:
+            type: array
+            items: { $ref: '#/components/schemas/DataRemoteChange' }
+        cursor:
+          type: integer
+          format: int64
+          description: Current account `seq` the snapshot is consistent with.
 
 paths:
   # ==========================================================================
@@ -4369,6 +4521,160 @@ paths:
       x-doc-ref: '⑤ §12.8'
 
   # ==========================================================================
+  # Data platform (`/v1/data`): account-scoped change stream, snapshot, per-entity forget
+  # Canonical client contract: RytenBench docs/design/2026-12-data-platform-and-editions.md §5
+  # ==========================================================================
+  /v1/data/capabilities:
+    get:
+      tags: [data]
+      operationId: dataCapabilities
+      summary: Data-API version negotiation
+      description: |-
+        Authenticated. Advertises the `/v1/data` contract version (`1`). The desktop client treats a
+        `404`/`501` (an older server that does not mount these routes) as version `0` and keeps local
+        features working without cloud sync.
+      responses:
+        '200':
+          description: Data API supported.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataCapabilities' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+      x-doc-ref: 'client RFC §5'
+
+  "/v1/data/changes:push":
+    post:
+      tags: [data]
+      operationId: dataPush
+      summary: Push one device batch of opaque changes
+      description: |-
+        Applies a device batch in `device_seq` order, all-or-nothing:
+
+        - `op_id` already applied for this account → `duplicates`;
+        - otherwise, entity forgotten → acknowledged (never resurrected, no new head);
+        - otherwise, current head has `head.seq > base_cursor` → `conflicts` (the head is returned,
+          not applied);
+        - otherwise applied with the next account-global dense `seq` and the entity head updated.
+
+        A batch must arrive with `device_seq == last_device_seq + 1`, otherwise `409`
+        `{ "code": "device_sequence_gap", "expected": n }`. Replaying an already-processed
+        `device_seq` returns the stored outcome (acked, duplicates **and** conflicts). When a client
+        database was wiped, `device_seq` restarts at 1; if every `op_id` in that batch is unknown the
+        server opens a new device epoch (resets the per-device sequence and applies the batch).
+
+        `payload` / `payload_hash` are opaque: the server stores and returns them verbatim.
+        Limits: at most 500 changes, each payload at most 1MiB; violations are `400`/`413`.
+        The whole request body is additionally capped at 64MiB (`413`) so a maximal 500 × 1MiB batch
+        cannot force the node to buffer hundreds of megabytes (the client batches far below this).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataPushRequest' }
+      responses:
+        '200':
+          description: Per-batch outcome (the stored outcome when `device_seq` is a replay).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataPushResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: '`device_sequence_gap`: the batch is not the next one for this device.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataDeviceSequenceGap' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '500': { $ref: '#/components/responses/Internal' }
+      x-doc-ref: 'client RFC §5.1'
+
+  /v1/data/changes:
+    get:
+      tags: [data]
+      operationId: dataPull
+      summary: Pull the account's dense change stream
+      description: |-
+        Returns changes with `seq > cursor`, ordered by `seq` and **dense** (the client verifies the
+        page starts at `cursor + 1` and is contiguous). The stream is global per account: dataset
+        scope is a client-side concern. `cursor` is the last returned `seq` (or the input cursor for
+        an empty page); `min_cursor` is the oldest retained `seq` (`0` when there is no history; a
+        client below it must rebuild from `/v1/data/snapshot`).
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          description: Last applied `seq` (0 = from the beginning).
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          description: Page size (1..500).
+          schema: { type: integer, format: int64, minimum: 1, maximum: 500, default: 200 }
+      responses:
+        '200':
+          description: One page of the change stream.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataPullPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+      x-doc-ref: 'client RFC §5.2'
+
+  /v1/data/snapshot:
+    get:
+      tags: [data]
+      operationId: dataSnapshot
+      summary: Current live heads (optionally restricted to datasets)
+      description: |-
+        Returns the account's current entity heads with `op = upsert` only: deleted entities and
+        entities removed with `DELETE /v1/data/entities/...` are omitted. `cursor` is the current
+        account `seq` the snapshot is consistent with.
+      parameters:
+        - name: datasets
+          in: query
+          required: false
+          description: Comma-separated dataset ids; omitted/empty means all datasets. Unknown ids → `400`.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Current heads grouped by dataset.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataSnapshot' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+      x-doc-ref: 'client RFC §5.2'
+
+  /v1/data/entities/{dataset}/{entity_id}:
+    parameters:
+      - name: dataset
+        in: path
+        required: true
+        schema: { type: string }
+      - name: entity_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      tags: [data]
+      operationId: dataForgetEntity
+      summary: Forget one entity forever (purge its history)
+      description: |-
+        Purges one entity from the account: the entity's history rows are rewritten to empty
+        `op: delete` placeholders (so the dense `seq` stream has no holes), a tombstone is appended
+        as the new head, and a per-account forget marker makes the removal permanent (snapshots omit
+        the entity and a re-push from an old client is acknowledged without resurrecting it).
+        `204` when purged (idempotent for an already forgotten entity), `404` when the account never
+        had it (the client treats 404 as success).
+      responses:
+        '204': { description: Purged (or already forgotten); empty body. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+      x-doc-ref: 'client RFC §5'
+      x-idempotency: supported
+
+  # ==========================================================================
   # §9 WebSocket main channel (HTTP upgrade entry; frame protocol in the x-ws extension)
   # ==========================================================================
   /v1/ws:
@@ -4464,8 +4770,8 @@ x-openapi-provenance:
     missing/extra between the Doc ⑤ route list and this file. The historical §13 count table (v0.6 basis) has a known gap against the actual §1–§12
     list; the diff script emits count differences as WARN instead of failing.
   coverage:
-    http_operations: 97
-    http_paths: 82
+    http_operations: 103
+    http_paths: 88
     domains:
       probes: 2
       auth: 3
@@ -4477,5 +4783,6 @@ x-openapi-provenance:
       admin: 39
       media: 5
       hub: 17
+      data: 5
       ws: 1
     non_http: ['WS 13 commands (x-ws)', 'MQTT topic mapping (x-mqtt-gateway)', 'internal gRPC 6 methods (x-grpc-services)']
