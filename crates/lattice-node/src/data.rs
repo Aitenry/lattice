@@ -11,7 +11,9 @@
 //! - `POST   /v1/data/changes:push` — apply one device batch, ack/duplicate/conflict per change;
 //! - `GET    /v1/data/changes` — global (per-account) change stream ordered by `seq`;
 //! - `GET    /v1/data/snapshot` — current live heads per dataset;
-//! - `DELETE /v1/data/entities/{dataset}/{entity_id}` — forget one entity forever.
+//! - `DELETE /v1/data/entities/{dataset}/{entity_id}` — forget one entity forever;
+//! - `GET    /v1/data/key-record` — the account's one opaque vault key escrow record (`404` unset);
+//! - `PUT    /v1/data/key-record` — store that record (opaque, already-encrypted, at most 4 KiB).
 //!
 //! Contract invariants (client `ports/cloud.ts` / `sync-engine.ts`)
 //! ---------------------------------------------------------------
@@ -30,6 +32,9 @@
 //! - A forgotten entity never comes back: its history is rewritten to empty placeholders (so `seq`
 //!   stays dense), one tombstone is appended as the new head, snapshots omit it, and a re-push from
 //!   an old client is acknowledged without touching the head.
+//! - The vault key escrow record is **opaque**: one row per account, returned verbatim by `GET` and
+//!   never decoded, parsed, compared or logged. `PUT` replaces it (the client guarantees it never
+//!   overwrites an existing escrow without an explicit user action).
 //!
 //! Device epoch (device DB wipe)
 //! -----------------------------
@@ -101,6 +106,10 @@ pub const DEFAULT_PULL_LIMIT: i64 = 200;
 const MAX_DEVICE_ID_BYTES: usize = 128;
 /// Maximum length of the HLC string (`<wall_ms>:<counter>:<device>`).
 const MAX_HLC_BYTES: usize = 128;
+/// Maximum size of the account's vault key escrow record (bytes; the real record is ~400 bytes).
+pub const MAX_KEY_RECORD_BYTES: usize = 4096;
+/// Whole-request cap for the key-record body: the record plus JSON envelope overhead.
+const MAX_KEY_RECORD_BODY_BYTES: usize = MAX_KEY_RECORD_BYTES + 1024;
 /// Whole-request body cap. A full 500 × 1MiB batch is theoretically 500MiB, which is not a
 /// reasonable amount to buffer in node memory; the real client batches far below that. Per-change
 /// payloads are still validated against [`MAX_PAYLOAD_BYTES`].
@@ -130,6 +139,12 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/data/changes", get(pull))
         .route("/v1/data/snapshot", get(snapshot))
         .route("/v1/data/entities/:dataset/:entity_id", delete(forget))
+        .route(
+            "/v1/data/key-record",
+            get(get_key_record).put(put_key_record).layer(DefaultBodyLimit::max(
+                MAX_KEY_RECORD_BODY_BYTES,
+            )),
+        )
 }
 
 /// Structured 413 for oversized push bodies (the `DefaultBodyLimit` fallback only emits plain text).
@@ -252,6 +267,39 @@ async fn forget(
     }
 }
 
+/// `GET /v1/data/key-record` — the account's vault key escrow record.
+///
+/// `404` when the account has none yet (the client maps that to `null` and may create one after a
+/// sign-in). The body is returned exactly as stored; the server never inspects it.
+async fn get_key_record(
+    State(st): State<Arc<AppState>>,
+    user: AuthUser,
+) -> ApiResult<Response> {
+    match store_get_key_record(&st.db, &user.user_id)
+        .await
+        .map_err(DataError::into_api_err)?
+    {
+        Some(record) => Ok(Json(KeyRecordResponse { record }).into_response()),
+        None => Err(ApiErr(LatticeError::not_found("key record not set"))),
+    }
+}
+
+/// `PUT /v1/data/key-record` — store/replace the account's one vault key escrow record.
+///
+/// The value is opaque authenticated ciphertext produced by the client; the server only enforces
+/// the non-empty and 4 KiB limits. `204` on success.
+async fn put_key_record(
+    State(st): State<Arc<AppState>>,
+    user: AuthUser,
+    Json(req): Json<PutKeyRecordRequest>,
+) -> ApiResult<Response> {
+    validate_key_record(&req.record)?;
+    store_put_key_record(&st.db, &user.user_id, &req.record)
+        .await
+        .map_err(DataError::into_api_err)?;
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 // ---------------------------------------------------------------------------
 // Wire types (JSON field names are snake_case, exactly the client contract)
 // ---------------------------------------------------------------------------
@@ -365,6 +413,18 @@ struct PullResponse {
 struct SnapshotResponse {
     entities: BTreeMap<String, Vec<RemoteChange>>,
     cursor: i64,
+}
+
+/// `PUT /v1/data/key-record` body: the client's opaque, already-encrypted record string.
+#[derive(Debug, Deserialize)]
+struct PutKeyRecordRequest {
+    record: String,
+}
+
+/// `GET /v1/data/key-record` body: the stored record, returned verbatim.
+#[derive(Debug, Serialize)]
+struct KeyRecordResponse {
+    record: String,
 }
 
 /// Query parameters are parsed as strings so a malformed value becomes a structured `400`
@@ -523,6 +583,25 @@ fn validate_push(req: &PushRequest) -> Result<(), LatticeError> {
                 "must look like `sha256:<hex>`",
             ));
         }
+    }
+    Ok(())
+}
+
+/// Shape/limit validation of the key escrow record; empty is a `400` and oversize a `413`.
+///
+/// The server deliberately has no opinion about the content: the record is the client's
+/// authenticated ciphertext and any structural validation would duplicate client-only knowledge.
+fn validate_key_record(record: &str) -> Result<(), LatticeError> {
+    if record.is_empty() {
+        return Err(invalid_field("record", "must be a non-empty string"));
+    }
+    if record.len() > MAX_KEY_RECORD_BYTES {
+        return Err(LatticeError::too_large(format!(
+            "key record {} bytes exceeds {MAX_KEY_RECORD_BYTES}",
+            record.len()
+        ))
+        .with_reason("record")
+        .with_detail("max_bytes", json!(MAX_KEY_RECORD_BYTES)));
     }
     Ok(())
 }
@@ -1266,6 +1345,33 @@ async fn store_forget(
     Ok(true)
 }
 
+/// Upsert the account's one opaque vault key escrow record.
+///
+/// The row is keyed by the account id, so a `PUT` replaces the previous record; the client only
+/// sends a replacement after an explicit re-escrow decision. No account sequence is involved: the
+/// record is not part of the change stream and devices never reconcile it.
+async fn store_put_key_record(db: &PgPool, account: &str, record: &str) -> DbResult<()> {
+    sqlx::query(
+        "insert into data_key_records (account_id, record) values ($1, $2) \
+         on conflict (account_id) do update set record = excluded.record, updated_at = now()",
+    )
+    .bind(account)
+    .bind(record)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Read the account's vault key escrow record (`None` when unset).
+async fn store_get_key_record(db: &PgPool, account: &str) -> DbResult<Option<String>> {
+    let record: Option<String> =
+        sqlx::query_scalar("select record from data_key_records where account_id = $1")
+            .bind(account)
+            .fetch_optional(db)
+            .await?;
+    Ok(record)
+}
+
 // ---------------------------------------------------------------------------
 // Unit tests (no database)
 // ---------------------------------------------------------------------------
@@ -1526,6 +1632,48 @@ mod tests {
         // `changes:push` is a literal segment: building the router catches an invalid/duplicate
         // route syntax at registration time (axum panics here rather than at request time).
         let _ = routes();
+    }
+
+    #[test]
+    fn key_record_validation_bounds() {
+        // Empty is a protocol error (400).
+        assert_eq!(
+            validate_key_record("").unwrap_err().http_status(),
+            400
+        );
+        // Exactly the cap is accepted; one byte more is 413 (client size cap is 4 KiB).
+        assert!(validate_key_record(&"x".repeat(MAX_KEY_RECORD_BYTES)).is_ok());
+        assert_eq!(
+            validate_key_record(&"x".repeat(MAX_KEY_RECORD_BYTES + 1))
+                .unwrap_err()
+                .http_status(),
+            413
+        );
+        // The limit is measured in UTF-8 bytes, not characters.
+        let multibyte = "é".repeat(MAX_KEY_RECORD_BYTES / 2 + 1);
+        assert!(multibyte.chars().count() <= MAX_KEY_RECORD_BYTES);
+        assert!(multibyte.len() > MAX_KEY_RECORD_BYTES);
+        assert_eq!(
+            validate_key_record(&multibyte).unwrap_err().http_status(),
+            413
+        );
+    }
+
+    #[test]
+    fn key_record_wire_shapes() {
+        let request: PutKeyRecordRequest =
+            serde_json::from_value(json!({ "record": "opaque-record" })).expect("PUT body parses");
+        assert_eq!(request.record, "opaque-record");
+        // The field is required.
+        assert!(serde_json::from_value::<PutKeyRecordRequest>(json!({})).is_err());
+
+        let response = KeyRecordResponse {
+            record: "opaque-record".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&response).unwrap(),
+            json!({ "record": "opaque-record" })
+        );
     }
 
     #[test]
@@ -2263,5 +2411,59 @@ mod db_tests {
         let page_b = store_pull(&pool, &account_b, 0, 100).await.unwrap();
         assert_eq!(page_a.changes.len(), 2);
         assert_eq!(page_b.changes.len(), 1);
+    }
+
+    // -- vault key escrow record ----------------------------------------------------------------
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn key_record_round_trip_is_per_account_and_replaceable(pool: PgPool) {
+        let account_a = seed_account(&pool).await;
+        let account_b = seed_account(&pool).await;
+
+        // Unset accounts read as `None` (the handler maps this to 404).
+        assert_eq!(store_get_key_record(&pool, &account_a).await.unwrap(), None);
+
+        store_put_key_record(&pool, &account_a, "record-1")
+            .await
+            .unwrap();
+        assert_eq!(
+            store_get_key_record(&pool, &account_a).await.unwrap(),
+            Some("record-1".to_string())
+        );
+        // The record is opaque and account-scoped.
+        assert_eq!(store_get_key_record(&pool, &account_b).await.unwrap(), None);
+
+        // A second PUT replaces the record (one row per account).
+        store_put_key_record(&pool, &account_a, "record-2")
+            .await
+            .unwrap();
+        assert_eq!(
+            store_get_key_record(&pool, &account_a).await.unwrap(),
+            Some("record-2".to_string())
+        );
+        let rows: i64 = sqlx::query_scalar("select count(*) from data_key_records where account_id = $1")
+            .bind(&account_a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 1);
+
+        // Records are independent per account.
+        store_put_key_record(&pool, &account_b, "b-record")
+            .await
+            .unwrap();
+        assert_eq!(
+            store_get_key_record(&pool, &account_b).await.unwrap(),
+            Some("b-record".to_string())
+        );
+
+        // Deleting the account cascades to its record.
+        sqlx::query("delete from users where id = $1")
+            .bind(&account_a)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(store_get_key_record(&pool, &account_a).await.unwrap(), None);
     }
 }
