@@ -11,7 +11,7 @@ import { errText } from '@/lib/errors'
 import { fmtBytes, fmtRelative, fmtTime } from '@/lib/format'
 
 /**
- * Devices & cursors (`/data/devices`).
+ * Device cursors (`/data/devices`).
  *
  * The data-platform contract has **no global device list**, so this page does not
  * invent one: it aggregates `GET /v1/admin/data/accounts` (accounts + device counts)

@@ -176,7 +176,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Conversation details": "会话详情",
   "Conversation ID": "会话 ID",
   "Conversation type": "会话类型",
-  "Conversations": "会话",
+  "Conversations": "会话列表",
   "Conversations & messages": "会话与消息",
   "Copied": "已复制",
   "Copied {subject}": "已复制 {subject}",
@@ -434,7 +434,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Max module {size}": "最大模块 {size}",
   "Maximum number of broadcast topics one user may subscribe to": "单用户可订阅的广播主题数量上限",
   "Media": "媒体",
-  "Media recordings": "录制",
+  "Media recordings": "媒体录制",
   "Media recordings are an operations safeguard: only administrators and operations roles can view them, and this account does not have that permission. For connection troubleshooting, contact an administrator.": "媒体录制属于运维保障能力，仅管理员和运维角色可以查看；当前账号没有这个权限。如需排查连接问题，请联系管理员。",
   "Member count": "成员数",
   "Members ({count})": "成员（{count}）",
@@ -529,7 +529,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Only the raw recording segment can be downloaded. There is no in-browser playback and no MP4/OGG container yet (the server does not transcode).": "当前只能下载原始录制段，不支持在线播放，也没有 MP4/OGG 封装（服务端尚未实现转码）。",
   "Open in new window": "新窗口打开",
   "Operational actions: ban/unban, revoke devices, replay delivery failures, purge the offline queue.": "处置类权限：封禁/解封、吊销设备、重放投递失败、清理离线队列。",
-  "Operations": "运维",
+  "Operations": "运行监控",
   "Ops": "运维",
   "Other": "其他",
   "Overview": "概览",
@@ -690,7 +690,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Sequence range": "序号范围",
   "Server": "服务端",
   "Server instance": "服务器实例",
-  "Server nodes": "节点",
+  "Server nodes": "服务节点",
   "Service dependencies": "服务依赖",
   "Service healthy": "服务正常",
   "Service is not ready yet": "服务尚未就绪",
@@ -1054,29 +1054,25 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Remaining devices": "剩余设备",
   "Recorded objects": "已记录的文件对象",
 
-  // ---- Data-platform console rework: three-level navigation + data platform pages ----
+  // ---- Console navigation: two levels (area → page) ----
 
-  // Navigation: groups and subgroups (leaf labels that already existed reuse their entries
-  // above: "Users", "Devices", "Plugin review", "Server plugins", "File formats", ...).
+  // Areas. Page labels that already existed reuse their entries above ("Users", "Login
+  // devices", "Plugin review", "Server plugins", "File formats", ...).
   "Data platform": "数据平台",
-  "Storage": "存储",
-  "Sync": "同步",
+  "Messaging & delivery": "消息与投递",
+  "Plugins & formats": "插件与格式",
+
+  // Pages.
   "Backups": "备份",
   "Data overview": "数据总览",
   "Account data": "账号数据",
-  "Devices & cursors": "设备与游标",
+  "Device cursors": "设备游标",
   "Forgotten records": "遗忘记录",
   "Backup directory": "备份目录",
-  "Repository": "仓库",
   "Plugin repository": "插件仓库",
-  "Conversation list": "会话列表",
-  "Content": "内容",
+  "Live dashboard": "实时看板",
   "Accounts": "账号",
   "Login devices": "登录设备",
-  "Services": "服务",
-  "Configuration": "配置",
-  "Security": "安全",
-  "Audit": "审计",
 
   // Data overview (/data)
   "All figures describe ciphertext and index metadata; the server cannot read user data":
