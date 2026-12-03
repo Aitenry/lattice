@@ -27,6 +27,10 @@ use crate::transport::http::{
     Q,
 };
 
+/// Data-platform read API (`/v1/admin/data`): operator aggregates over the account-scoped
+/// `/v1/data` tables (counts/ciphertext sizes/timestamps only; never payload contents).
+mod data;
+
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         // §8.1 Online and nodes
@@ -90,6 +94,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         // Unified degradation/dependency status (read-only; E20-G1/E26)
         .route("/v1/admin/degrade", get(degrade_get))
         .route("/v1/admin/keys", get(keys))
+        // Data-platform console read API (aggregates only; never payload contents).
+        .merge(data::routes())
 }
 
 // ---------------------------------------------------------------------------

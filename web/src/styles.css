@@ -98,6 +98,7 @@ body {
   --nav-font: 14px;
   --nav-pad-level1: 10px;
   --nav-pad-level2: 24px;
+  --nav-pad-level3: 38px;
   --nav-muted: rgba(148, 163, 184, 0.76);
   --nav-text: rgba(226, 232, 240, 0.78);
   --nav-bright: rgba(241, 245, 249, 0.96);
@@ -119,10 +120,11 @@ body {
 
 /* Navigation rows. Every row is one 36px line with a 16px icon and a 14px label, so nothing
    disagrees about type or icon size:
-   - level 1 — the pinned dashboard and every section header — sits on the rail gutter: icon at
-     20px, label at 46px; headers read as controls thanks to their chevron;
-   - level 2 — a group's children — steps in exactly one column: icon at 34px, label at 60px,
-     a single 14px step instead of another 24px per level.
+   - level 1 — a product area — sits on the rail gutter: icon at 20px, label at 46px; the
+     chevron makes it read as a control;
+   - level 2 — a subgroup inside that area — steps in one column: icon at 34px, label at 60px;
+   - level 3 — a destination — steps in one more column: icon at 48px, label at 74px.
+   Every step is the same 14px, so depth never adds a second, larger indent.
    Scoped to the expanded rail so the collapsed icon popups keep antd's own centering. */
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item,
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu-title {
@@ -134,25 +136,26 @@ body {
   font-size: var(--nav-font);
 }
 
-/* Level 1 destination (the pinned dashboard). rc-menu writes each per-level indent as an inline
+/* Level 1 (product area header). rc-menu writes each per-level indent as an inline
    padding-left, so the grid has to override it with !important. */
-.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) > .ant-menu-item {
-  padding-inline: var(--nav-pad-level1) 10px !important;
+.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) > .ant-menu-item,
+.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) > .ant-menu-submenu > .ant-menu-submenu-title {
+  padding-inline: var(--nav-pad-level1) 12px !important;
   color: var(--nav-text);
 }
 
-/* Level 2 destination: same row, one indent step in */
-.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-sub .ant-menu-item {
+/* Level 2 (subgroup header): one indent step in, muted like a section label. */
+.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-sub .ant-menu-submenu-title {
   padding-inline: var(--nav-pad-level2) 12px !important;
-  color: var(--nav-text);
-}
-
-/* Section headers: same row geometry as level 1, muted and one step bolder so the chevron reads
-   as the only interactive cue they need. */
-.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu-title {
-  padding-inline: var(--nav-pad-level1) 10px !important;
+  font-size: 13px;
   font-weight: 500;
   color: var(--nav-muted) !important;
+}
+
+/* Level 3 (destination): one more step in; this is where the clickable pages live. */
+.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-sub .ant-menu-sub .ant-menu-item {
+  padding-inline: var(--nav-pad-level3) 12px !important;
+  color: var(--nav-text);
 }
 
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item:hover {
@@ -207,6 +210,11 @@ body {
 /* The group that owns the current route stays marked: expanded it is a brighter header;
    collapsed the child item lives inside a popup, so the group icon carries the state. */
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu.nav-group-current > .ant-menu-submenu-title {
+  color: var(--nav-bright) !important;
+}
+
+/* Same idea one level down: the subgroup that owns the current page reads as active. */
+.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu.nav-subgroup-current > .ant-menu-submenu-title {
   color: var(--nav-bright) !important;
 }
 

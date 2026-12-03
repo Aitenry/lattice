@@ -18,13 +18,15 @@ info:
       missing/extra.
     - Value conventions (key names/enums/thresholds/command sets/parameter tables) follow design doc §17; this file only references them.
 
-    ## Coverage (105 HTTP operations + non-HTTP protocol boundaries)
+    ## Coverage (110 HTTP operations + non-HTTP protocol boundaries)
 
     - REST message API: §1 auth, §2 users and devices, §3 conversations, §4 messages, §5 uploads, §7 topics, §9.7 media helpers;
     - REST admin API: §8.1–§8.6 (online/nodes/queues/SSE/metrics/users/devices/search/plugins/formats/config/keys/audit);
     - User-facing plugin hub: §12 (`/v1/hub/*`, 14 operations) plus the admin review plane (`/v1/admin/hub/*`, 3 operations);
     - Data platform: `/v1/data/*` (capabilities / push / pull / snapshot / forget / key-record), the account-scoped
       change-stream contract of the desktop client (RFC §5, supplementary to Doc ⑤);
+    - Data-platform console admin read API: `/v1/admin/data/*` (overview / accounts / account detail / datasets / forgotten,
+      5 operations; aggregates only — never payload contents; supplementary to Doc ⑤);
     - Probes: §6 (`/v1/health`, `/v1/ready`);
     - WebSocket: `GET /v1/ws` (upgrade plus frame protocol registered in the `x-ws` extension, 13 commands total);
     - The MQTT gateway and internal gRPC **are not HTTP interfaces**; they are registered as top-level `x-mqtt-gateway` / `x-grpc-services`
@@ -1881,6 +1883,179 @@ components:
             4096 UTF-8 bytes (the real record is about 400 bytes); an empty value is `400` and an
             oversized one is `413`.
       example: { record: 'vault1:AAAA...' }
+
+    # ---------------------------------------------------------------- Data-platform console (admin read API)
+    # Operator aggregates over the `/v1/data` tables. Payload contents are never returned: the wire
+    # shapes carry `bytes = sum(octet_length(payload))` over live heads plus counts and timestamps.
+    AdminDataOverviewTotals:
+      type: object
+      required: [accounts, entities, bytes, devices, changes]
+      description: Platform totals (deleted accounts excluded).
+      properties:
+        accounts: { type: integer, format: int64, description: Non-deleted accounts with data-platform rows. }
+        entities: { type: integer, format: int64, description: Live heads (`op = upsert`). }
+        bytes:
+          type: integer
+          format: int64
+          description: '`sum(octet_length(payload))` over live heads (ciphertext size, never the payload).'
+        devices: { type: integer, format: int64, description: Rows in `data_devices`. }
+        changes: { type: integer, format: int64, description: Rows in `data_changes` (applied changes + tombstones). }
+    AdminDataAccountRow:
+      type: object
+      required: [user_id, username, display_name, datasets, entities, bytes, devices, last_activity_at]
+      description: One account row of the data-platform console (overview top-10 and paged list share this shape).
+      properties:
+        user_id: { $ref: '#/components/schemas/Ulid' }
+        username: { type: string }
+        display_name: { $ref: '#/components/schemas/NullableString' }
+        datasets: { type: integer, format: int64, description: Distinct datasets with at least one live head. }
+        entities: { type: integer, format: int64, description: Live heads (`op = upsert`). }
+        bytes: { type: integer, format: int64, description: 'Ciphertext size: `sum(octet_length(payload))` over live heads.' }
+        devices: { type: integer, format: int64, description: Data-platform sync devices (`data_devices`). }
+        last_activity_at:
+          type: [string, 'null']
+          format: date-time
+          description: Newest change `created_at` (fallback to the newest device/head update).
+    AdminDataOverviewDatasetRow:
+      type: object
+      required: [dataset, entities, bytes, accounts]
+      description: One dataset of the overview (live data only).
+      properties:
+        dataset: { type: string, description: One of the 13 registered dataset ids. }
+        entities: { type: integer, format: int64 }
+        bytes: { type: integer, format: int64 }
+        accounts: { type: integer, format: int64, description: Distinct accounts with live heads in this dataset. }
+    AdminDataOverview:
+      type: object
+      required: [totals, accounts, datasets]
+      description: '`GET /v1/admin/data/overview` (`accounts` is the top 10 by `bytes`, desc; `datasets` covers only live datasets).'
+      properties:
+        totals: { $ref: '#/components/schemas/AdminDataOverviewTotals' }
+        accounts:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/AdminDataAccountRow' }
+        datasets:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDataOverviewDatasetRow' }
+    AdminDataAccountPage:
+      type: object
+      required: [items, total, page, page_size]
+      description: '`GET /v1/admin/data/accounts` page (offset pagination; `q` filters username/display_name with ILIKE).'
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDataAccountRow' }
+        total: { type: integer, format: int64, description: Total matching accounts (before paging). }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 200 }
+    AdminDataDetailUser:
+      type: object
+      required: [user_id, username, display_name]
+      properties:
+        user_id: { $ref: '#/components/schemas/Ulid' }
+        username: { type: string }
+        display_name: { $ref: '#/components/schemas/NullableString' }
+    AdminDataDetailTotals:
+      type: object
+      required: [entities, bytes, devices, changes, forgotten]
+      properties:
+        entities: { type: integer, format: int64, description: Live heads. }
+        bytes: { type: integer, format: int64, description: '`sum(octet_length(payload))` over live heads.' }
+        devices: { type: integer, format: int64 }
+        changes: { type: integer, format: int64 }
+        forgotten: { type: integer, format: int64, description: Rows in `data_forgotten_entities`. }
+    AdminDataDetailDataset:
+      type: object
+      required: [dataset, entities, bytes, deleted, last_activity_at]
+      description: Per-dataset state of one account; deleted-only datasets stay visible with `entities = 0`.
+      properties:
+        dataset: { type: string }
+        entities: { type: integer, format: int64 }
+        bytes: { type: integer, format: int64 }
+        deleted:
+          type: integer
+          format: int64
+          description: Heads whose current `op` is `delete` (tombstones, including forgotten entities).
+        last_activity_at:
+          type: [string, 'null']
+          format: date-time
+    AdminDataDetailDevice:
+      type: object
+      required: [device_id, device_seq, cursor, last_activity_at]
+      properties:
+        device_id: { type: string }
+        device_seq: { type: integer, format: int64, description: Last applied device batch (`data_devices.last_seq`). }
+        cursor:
+          type: integer
+          format: int64
+          description: Highest account `seq` written by this device (`0` when none); the server stores no account cursor per device.
+        last_activity_at:
+          type: [string, 'null']
+          format: date-time
+    AdminDataKeyRecord:
+      type: object
+      required: [present, updated_at]
+      description: Vault key escrow presence only; the opaque record itself is never returned on the admin plane.
+      properties:
+        present: { type: boolean }
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+    AdminDataAccountDetail:
+      type: object
+      required: [user, totals, datasets, devices, key_record]
+      description: '`GET /v1/admin/data/accounts/{user_id}`.'
+      properties:
+        user: { $ref: '#/components/schemas/AdminDataDetailUser' }
+        totals: { $ref: '#/components/schemas/AdminDataDetailTotals' }
+        datasets:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDataDetailDataset' }
+        devices:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDataDetailDevice' }
+        key_record: { $ref: '#/components/schemas/AdminDataKeyRecord' }
+    AdminDataDatasetRow:
+      type: object
+      required: [dataset, accounts, entities, bytes, last_activity_at]
+      description: One dataset present in `data_entity_heads` or `data_changes`.
+      properties:
+        dataset: { type: string }
+        accounts: { type: integer, format: int64 }
+        entities: { type: integer, format: int64 }
+        bytes: { type: integer, format: int64 }
+        last_activity_at:
+          type: [string, 'null']
+          format: date-time
+    AdminDataDatasetList:
+      type: object
+      required: [items]
+      description: '`GET /v1/admin/data/datasets` (every dataset that has data; not the full 13-id registry).'
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDataDatasetRow' }
+    AdminDataForgottenRow:
+      type: object
+      required: [user_id, username, dataset, entity_id, forgot_at]
+      properties:
+        user_id: { $ref: '#/components/schemas/Ulid' }
+        username: { type: string }
+        dataset: { type: string }
+        entity_id: { type: string }
+        forgot_at: { $ref: '#/components/schemas/Timestamp' }
+    AdminDataForgottenPage:
+      type: object
+      required: [items, total, page, page_size]
+      description: '`GET /v1/admin/data/forgotten` page (newest first).'
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AdminDataForgottenRow' }
+        total: { type: integer, format: int64 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 200 }
 
 paths:
   # ==========================================================================
@@ -3877,6 +4052,143 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
       x-doc-ref: '⑤ §8.4'
+
+  # ==========================================================================
+  # Data-platform console admin read API (`/v1/admin/data`): aggregates over the `/v1/data`
+  # account tables. Role: admin/ops only (`user` → 403). Payload contents are never returned —
+  # amounts are counts and `sum(octet_length(payload))` over live heads.
+  # Contract authority: data-platform console contract (2026-12), supplementary to Doc ⑤.
+  # ==========================================================================
+  /v1/admin/data/overview:
+    get:
+      tags: [admin, data]
+      operationId: adminDataOverview
+      summary: Data-platform totals, top accounts by bytes, and live datasets
+      description: |-
+        Read-only operator overview. `totals` covers the whole platform (deleted accounts excluded);
+        `accounts` is the top 10 by `bytes` desc; `datasets` covers only datasets with live data
+        (`op = upsert` heads), unlike `GET /v1/admin/data/datasets`, which also lists datasets that
+        only have tombstone/forgotten history.
+      responses:
+        '200':
+          description: Overview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDataOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+      x-doc-ref: 'data-platform console contract'
+
+  /v1/admin/data/accounts:
+    get:
+      tags: [admin, data]
+      operationId: adminDataAccounts
+      summary: Paged data-platform account list (search by username/display_name)
+      description: |-
+        Offset-paginated account rows (`{items, total, page, page_size}`, default page 1 / page size
+        20, page size clamped to 1..200). `q` filters `username` / `display_name` with ILIKE and
+        matches the bound pattern only (never interpolated into SQL). Deleted accounts are excluded.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Keyword over username/display_name (ILIKE).
+          schema: { type: string }
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 20 }
+      responses:
+        '200':
+          description: Account page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDataAccountPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Format' }
+      x-doc-ref: 'data-platform console contract'
+
+  /v1/admin/data/accounts/{user_id}:
+    get:
+      tags: [admin, data]
+      operationId: adminDataAccountDetail
+      summary: One account's data-platform state (totals / datasets / devices / key-record presence)
+      description: |-
+        Returns the account identity, live totals (`entities`/`bytes`/`devices`/`changes`/`forgotten`),
+        its datasets (present in heads or changes; deleted-only datasets stay visible with
+        `entities = 0` and their tombstone count), its sync devices and whether a vault key escrow
+        record exists. The record itself is never returned: `key_record` is presence + `updated_at`
+        only. `404 NOT_FOUND` when the account does not exist or is soft-deleted.
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/Ulid' }
+      responses:
+        '200':
+          description: Account detail.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDataAccountDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+      x-doc-ref: 'data-platform console contract'
+
+  /v1/admin/data/datasets:
+    get:
+      tags: [admin, data]
+      operationId: adminDataDatasets
+      summary: Every dataset that has data on the platform
+      description: |-
+        One row per dataset present in `data_entity_heads` or `data_changes` (not the full 13-id
+        client registry), aggregated over non-deleted accounts: distinct accounts with live heads,
+        live entity count, ciphertext bytes and the newest activity timestamp. Datasets with only
+        tombstone/forgotten history are included with zero live values.
+      responses:
+        '200':
+          description: Dataset list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDataDatasetList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+      x-doc-ref: 'data-platform console contract'
+
+  /v1/admin/data/forgotten:
+    get:
+      tags: [admin, data]
+      operationId: adminDataForgotten
+      summary: Paged permanent forget markers
+      description: |-
+        Offset-paginated `{items, total, page, page_size}` over `data_forgotten_entities`, newest
+        `forgotten_at` first. Each item is `{user_id, username, dataset, entity_id, forgot_at}`;
+        deleted accounts are excluded. Read-only diagnostics for compliance ("this entity can never
+        come back") — no payload data is involved.
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 20 }
+      responses:
+        '200':
+          description: Forgotten marker page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDataForgottenPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Format' }
+      x-doc-ref: 'data-platform console contract'
 
   # ==========================================================================
   # §9.7 / §8.4 Media helpers (TURN short-lived credentials, recording search)

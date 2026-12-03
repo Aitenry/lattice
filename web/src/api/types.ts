@@ -646,20 +646,6 @@ export interface HubStats {
   recent: { plugin_id: string; version: string; published_at: string | null }[]
 }
 
-/** ⑤ §12.7 Install record (list item; `plugin` is null once the plugin is unpublished) */
-export interface HubInstallRow {
-  plugin_id: string
-  version: string
-  enabled: boolean
-  data_rev: number
-  data_updated_at: string | null
-  last_device: string | null
-  updated_at: string
-  plugin?: { name: string; icon: string | null; latest_version: string | null; status: string } | null
-  /** Returned only when `include_data=1` */
-  data?: unknown
-}
-
 /**
  * `GET /v1/hub/mine` row: my plugin including submissions that are not approved yet.
  *
@@ -703,4 +689,127 @@ export interface StreamEvent {
   event: string
   id?: string
   data: Record<string, unknown>
+}
+
+// ---------------------------------------------------------------------------
+// §8.7 Data platform (admin plane, base path /v1/admin/data)
+//
+// The platform is zero-knowledge: every size and count below describes **ciphertext**
+// and index metadata. The server never holds plaintext, so the console can size an
+// account's footprint but can never read the content behind it.
+// ---------------------------------------------------------------------------
+
+/** Aggregate footprint of the whole platform (`GET /v1/admin/data/overview` → totals) */
+export interface DataOverviewTotals {
+  accounts: number
+  entities: number
+  /** Ciphertext bytes across every account (not a decoded payload size) */
+  bytes: number
+  devices: number
+  changes: number
+}
+
+/** One account row (`overview.accounts` and `GET /v1/admin/data/accounts`) */
+export interface DataAccountRow {
+  user_id: string
+  username: string
+  display_name: string | null
+  datasets: number
+  entities: number
+  /** Ciphertext bytes */
+  bytes: number
+  devices: number
+  last_activity_at: string | null
+}
+
+/** Dataset row in the overview (no per-dataset activity time in the contract) */
+export interface DataOverviewDatasetRow {
+  dataset: string
+  entities: number
+  /** Ciphertext bytes */
+  bytes: number
+  accounts: number
+}
+
+/** `GET /v1/admin/data/overview` */
+export interface DataOverview {
+  totals: DataOverviewTotals
+  accounts: DataAccountRow[]
+  datasets: DataOverviewDatasetRow[]
+}
+
+/** One dataset (`GET /v1/admin/data/datasets`) */
+export interface DataDatasetRow {
+  dataset: string
+  accounts: number
+  entities: number
+  /** Ciphertext bytes */
+  bytes: number
+  last_activity_at: string | null
+}
+
+/** Dataset breakdown of one account (`GET /v1/admin/data/accounts/{user_id}`) */
+export interface DataAccountDatasetRow {
+  dataset: string
+  entities: number
+  /** Ciphertext bytes */
+  bytes: number
+  /** Entities removed from this account's dataset (tombstones still counted as deleted) */
+  deleted: number
+  last_activity_at: string | null
+}
+
+/** One device cursor of an account (the sync watermark, not message content) */
+export interface DataAccountDeviceRow {
+  device_id: string
+  device_seq: number
+  cursor: number | string | null
+  last_activity_at: string | null
+}
+
+/** Per-account totals (`GET /v1/admin/data/accounts/{user_id}` → totals) */
+export interface DataAccountTotals {
+  entities: number
+  /** Ciphertext bytes */
+  bytes: number
+  devices: number
+  changes: number
+  forgotten: number
+}
+
+/**
+ * Account identity block of the detail response. The contract only says `user`, so the
+ * shape is treated defensively: the page falls back to the route id and renders whatever
+ * identity fields the server returns.
+ */
+export interface DataAccountUser {
+  user_id?: string
+  id?: string
+  username?: string
+  display_name?: string | null
+  [k: string]: unknown
+}
+
+/**
+ * `GET /v1/admin/data/accounts/{user_id}`: the account's data footprint.
+ *
+ * `key_record.present` = whether the account's vault master key is escrowed on the
+ * server (so a new device can recover data). The console only ever shows whether a
+ * record exists and when it was updated — never key material.
+ */
+export interface DataAccountDetail {
+  user: DataAccountUser
+  totals: DataAccountTotals
+  datasets: DataAccountDatasetRow[]
+  devices: DataAccountDeviceRow[]
+  key_record: { present: boolean; updated_at: string | null }
+}
+
+/** One forgotten-entity row (`GET /v1/admin/data/forgotten`) */
+export interface DataForgottenRow {
+  user_id: string
+  username: string
+  dataset: string
+  entity_id: string
+  forgot_at: string
 }

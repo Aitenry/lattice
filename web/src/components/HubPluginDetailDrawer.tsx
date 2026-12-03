@@ -226,12 +226,6 @@ function HubPluginDetailBody(props: DetailBodyProps) {
             version: install.version,
             state: install.enabled ? t('Enabled') : t('Disabled'),
           })}
-          {install.data_rev > 0
-            ? ` · ${t('plugin data revision {rev} (updated {time})', {
-                rev: install.data_rev,
-                time: fmtTime(install.data_updated_at),
-              })}`
-            : ''}
         </div>
       )}
 

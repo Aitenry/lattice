@@ -25,7 +25,6 @@ import {
 } from 'antd'
 import {
   ClockCircleOutlined,
-  CloudSyncOutlined,
   CloudUploadOutlined,
   DownloadOutlined,
   InboxOutlined,
@@ -1058,9 +1057,6 @@ export default function PluginHubPage() {
                 </Button>
               </Badge>
             )}
-            <Button icon={<CloudSyncOutlined />} onClick={() => nav('/hub-data')}>
-              {t('My plugin data')}
-            </Button>
             <Button icon={<ReloadOutlined />} loading={loading} onClick={refreshAll}>
               {t('Refresh')}
             </Button>

@@ -176,7 +176,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Conversation details": "会话详情",
   "Conversation ID": "会话 ID",
   "Conversation type": "会话类型",
-  "Conversations": "会话管理",
+  "Conversations": "会话",
   "Conversations & messages": "会话与消息",
   "Copied": "已复制",
   "Copied {subject}": "已复制 {subject}",
@@ -232,7 +232,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Device fingerprint": "设备指纹",
   "Device owner": "所属用户",
   "Device revoked": "设备已吊销",
-  "Devices": "设备管理",
+  "Devices": "设备",
   "Direct": "单聊",
   "Direct download failed ({reason}); opened the presigned link instead. If the browser blocks it, use \"Copy presigned URL\" above to download manually.": "直接下载失败（{reason}），已改为打开预签名链接；若被浏览器拦截，请用上方「复制预签名 URL」手动下载。",
   "Direct message": "单聊",
@@ -433,8 +433,8 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Max messages per second per user": "每个用户每秒最多发多少条消息",
   "Max module {size}": "最大模块 {size}",
   "Maximum number of broadcast topics one user may subscribe to": "单用户可订阅的广播主题数量上限",
-  "Media": "媒体处理",
-  "Media recordings": "媒体录制",
+  "Media": "媒体",
+  "Media recordings": "录制",
   "Media recordings are an operations safeguard: only administrators and operations roles can view them, and this account does not have that permission. For connection troubleshooting, contact an administrator.": "媒体录制属于运维保障能力，仅管理员和运维角色可以查看；当前账号没有这个权限。如需排查连接问题，请联系管理员。",
   "Member count": "成员数",
   "Members ({count})": "成员（{count}）",
@@ -529,7 +529,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Only the raw recording segment can be downloaded. There is no in-browser playback and no MP4/OGG container yet (the server does not transcode).": "当前只能下载原始录制段，不支持在线播放，也没有 MP4/OGG 封装（服务端尚未实现转码）。",
   "Open in new window": "新窗口打开",
   "Operational actions: ban/unban, revoke devices, replay delivery failures, purge the offline queue.": "处置类权限：封禁/解封、吊销设备、重放投递失败、清理离线队列。",
-  "Operations": "运维保障",
+  "Operations": "运维",
   "Ops": "运维",
   "Other": "其他",
   "Overview": "概览",
@@ -554,7 +554,6 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Plugin canary": "插件灰度",
   "Plugin canary config": "插件灰度配置",
   "Plugin canary ratio": "插件灰度比例",
-  "plugin data revision {rev} (updated {time})": "插件数据第 {rev} 版（{time} 更新）",
   "Plugin description": "插件说明",
   "Plugin description / README (optional)": "插件说明 / README（选填）",
   "Plugin description too long: at most 16 KiB (about 5,400 Chinese characters).": "插件说明太长：不超过 16 KiB（中文约 5400 字）。",
@@ -691,7 +690,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Sequence range": "序号范围",
   "Server": "服务端",
   "Server instance": "服务器实例",
-  "Server nodes": "服务节点",
+  "Server nodes": "节点",
   "Service dependencies": "服务依赖",
   "Service healthy": "服务正常",
   "Service is not ready yet": "服务尚未就绪",
@@ -878,7 +877,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "User profile updated": "用户资料已更新",
   "Username": "用户名",
   "Username (sign-in name)": "用户名（登录名）",
-  "Users": "用户管理",
+  "Users": "用户",
   "Users & devices": "用户与设备",
   "v0.1.1 · Admin": "v0.1.1 · 管理面",
   "Validation failed: the submitted metadata or package did not pass platform checks. Fix the reason below and try again.": "校验失败：提交的元数据或安装包没有通过平台校验，请按下面的原因修正后重试。",
@@ -983,7 +982,7 @@ export const ZH_MESSAGES: Record<string, string> = {
 
   // ---- Server plugins page (2026-11-23): renamed from the two-character "Plugins" so it no
   //      longer collides with the client Plugin hub / Plugin review; runtime panel re-laid out ----
-  "Server plugins": "服务插件",
+  "Server plugins": "服务端插件",
   "Runtime status and version releases for server-side plugins (WASM / sidecar) that extend format detection and message processing. Not the desktop-client Plugin hub.":
     "服务端插件（WASM / sidecar）的运行时状态与版本发布，用于扩展格式解析与消息处理；与面向桌面客户端的「插件中心」不是一回事。",
   "WASM plugin runtime": "WASM 插件运行时",
@@ -1030,42 +1029,10 @@ export const ZH_MESSAGES: Record<string, string> = {
   "All data on this page is pushed by the server over the realtime channel (the same stream that reports online users, node heartbeats and dependency health); nothing is polled. When the connection limit is reached it falls back to a 5s refresh.":
     "本页数据全部由服务端通过实时通道推送（在线用户、节点心跳、依赖健康都走这条流），不做轮询；实时连接达到上限时会退化为每 5 秒刷新一次。",
 
-  // ---- Sidebar regroup + my plugin data (2026-11-23) ----
+  // ---- Sidebar regroup (2026-11-23): the group labels that survived the data-platform rework ----
   "Messaging": "消息",
-  "Plugins & extensions": "插件与扩展",
   "Platform settings": "平台设置",
-  "My plugin data": "插件数据",
-  "Plugin data is stored per account on this platform": "插件数据按账号保存在平台上",
-  "Currently viewing: {user}": "当前查看账号：{user}",
-  "RytenBench uploads the install record and the data snapshot (at most 256 KiB per plugin) of every installed plugin. The snapshot is whatever the plugin exports — settings, and for data-heavy plugins (like the ledger) its business tables too. This page is a read-only view of the signed-in account: if RytenBench signs in with another account, sign in with that account here. The platform keeps snapshots so a reinstall can be filled in and conflicts resolved; it never executes plugin code.":
-    "RytenBench 会把每个已安装插件的安装记录与数据快照（每个插件最多 256 KiB）上传到平台。快照内容由插件自己导出：一般是设置，数据量大的插件（比如记账台账）连业务表一起带上。本页是当前登录账号的只读视图；如果 RytenBench 用的是另一个账号，请用那个账号登录控制台。平台保存快照是为了换机补装与冲突处理，不会执行插件代码。",
-  "Search by plugin name or ID": "搜索插件名称或 ID",
-  "{count} with data": "{count} 个有数据",
-  "Snapshot size {size}": "快照 {size}",
-  "Last sync {time}": "最近同步 {time}",
-  "Snapshots are the JSON that RytenBench syncs for a plugin, capped at 256 KiB per plugin. Depending on the plugin it holds settings only, or settings plus its business data (the personal ledger exports its 10 tables). They are the platform-side copy used to restore a device — not live plugin code.":
-    "快照是 RytenBench 为插件同步的 JSON，每个插件最多 256 KiB。内容视插件而定：有的只有设置，有的把业务数据一起带上（记账台账会导出 10 张业务表）。它是平台侧用于换机恢复的副本，不是运行中的插件代码。",
-  "Data snapshot": "数据快照",
-  "A JSON snapshot of the plugin data that RytenBench syncs, at most 256 KiB per plugin. It is whatever the plugin exports (settings, and sometimes its business tables). \"No data snapshot\" means the plugin has synced an install record but no data yet.":
-    "RytenBench 同步上来的插件数据 JSON 快照，每个插件最多 256 KiB。内容由插件自己导出（设置，有时也含业务表）。「无数据快照」表示只同步了安装记录，还没有数据。",
-  "Data version": "数据版本",
-  "Data updated": "数据更新",
-  "Last device": "最后设备",
-  "Last sync": "最近同步",
-  "No data snapshot": "无数据快照",
-  "Not published": "已下架",
   "Update available": "可更新",
-  "View data": "查看数据",
-  "Plugin data": "插件数据",
-  "Copy JSON": "复制 JSON",
-  "Download JSON": "下载 JSON",
-  "Copied to clipboard": "已复制到剪贴板",
-  "Downloaded": "已下载",
-  "No plugin data has been synced yet": "还没有同步任何插件数据",
-  "In RytenBench, sign in with the same account and install a plugin; the install record and snapshot are uploaded automatically.":
-    "在 RytenBench 里用同一账号登录并安装插件后，安装记录与快照会自动上传。",
-  "The install record plus the JSON snapshot that RytenBench syncs to the platform for a plugin (≤256 KiB). Stored per account and used to restore installs and resolve sync conflicts when switching devices. The console shows it read-only; the platform never executes plugin code.":
-    "RytenBench 为插件同步到平台的安装记录与 JSON 数据快照（≤256 KiB）。按账号保存，用于换机恢复安装与处理同步冲突。控制台只读展示，平台不会执行插件代码。",
 
   // ---- Users: readable deletion progress replaces the raw purge JSON (2026-11-25) ----
   "Cleanup phase": "清理阶段",
@@ -1086,4 +1053,128 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Remaining delivery records": "剩余投递记录",
   "Remaining devices": "剩余设备",
   "Recorded objects": "已记录的文件对象",
+
+  // ---- Data-platform console rework: three-level navigation + data platform pages ----
+
+  // Navigation: groups and subgroups (leaf labels that already existed reuse their entries
+  // above: "Users", "Devices", "Plugin review", "Server plugins", "File formats", ...).
+  "Data platform": "数据平台",
+  "Storage": "存储",
+  "Sync": "同步",
+  "Backups": "备份",
+  "Data overview": "数据总览",
+  "Account data": "账号数据",
+  "Devices & cursors": "设备与游标",
+  "Forgotten records": "遗忘记录",
+  "Backup directory": "备份目录",
+  "Repository": "仓库",
+  "Plugin repository": "插件仓库",
+  "Conversation list": "会话列表",
+  "Content": "内容",
+  "Accounts": "账号",
+  "Login devices": "登录设备",
+  "Services": "服务",
+  "Configuration": "配置",
+  "Security": "安全",
+  "Audit": "审计",
+
+  // Data overview (/data)
+  "All figures describe ciphertext and index metadata; the server cannot read user data":
+    "所有数字都是密文与索引规模；服务端无法读取用户数据",
+  "The data platform stores end-to-end encrypted entities. The console can size each account and dataset (entity count, ciphertext bytes, devices, sync changes) but never decodes content; that is a property of the product, not a missing permission.":
+    "数据平台保存端到端加密的实体。控制台只能统计每个账号与数据集的大小（实体数、密文字节、设备数、同步变更数），无法解码内容——这是产品特性，不是权限不足。",
+  "Accounts that have uploaded encrypted entities": "已上传过加密实体的账号",
+  "Entities": "实体",
+  "Encrypted records across every dataset": "所有数据集中的加密记录",
+  "Ciphertext bytes": "密文字节",
+  "{count} bytes (ciphertext only)": "{count} 字节（仅密文）",
+  "Storage used by encrypted records, headers included": "加密记录占用的存储（含头部开销）",
+  "Registered devices that hold a sync cursor": "已登记并持有同步游标的设备",
+  "Changes": "变更数",
+  "Sync changes recorded, deletions included": "已记录的同步变更（含删除）",
+  "Datasets": "数据集",
+  "A dataset is one logical table/collection inside every account vault (for example notes, files or a plugin ledger). Numbers aggregate all accounts.":
+    "数据集是每个账号保险库中的一个逻辑表/集合（例如笔记、文件或插件台账）。这里的数字汇总所有账号。",
+  "{count} datasets": "共 {count} 个数据集",
+  "No datasets yet": "暂无数据集",
+  "Dataset": "数据集",
+  "Top accounts": "数据量最大账号",
+  "The accounts with the largest encrypted footprint on the platform.": "平台上加密数据占用最大的账号。",
+  "No account data yet": "暂无账号数据",
+  "Account": "账号",
+  "Last activity": "最近活跃",
+  "No data-platform metrics yet": "暂无数据平台指标",
+
+  // Account data (/data/accounts)
+  "No matching accounts": "没有符合条件的账号",
+
+  // Account detail (/data/accounts/:id)
+  "Back to accounts": "返回账号列表",
+  "Ciphertext and index metadata only": "仅显示密文与索引元数据",
+  "The account this data belongs to. Usernames are the stable login identifier; the user ID is what the data API uses.":
+    "这条数据所属的账号。用户名是稳定的登录标识；数据接口使用用户 ID。",
+  "Escrowed": "已托管",
+  "Not escrowed": "未托管",
+  "Escrowed means the account vault master key has a server-side record, so a brand-new device can recover the account data. The console shows only whether the record exists and when it changed, never key material.":
+    "「已托管」表示账号保险库主密钥在服务端有登记记录，新设备可据此恢复账号数据。控制台只显示是否存在记录及更新时间，从不显示密钥内容。",
+  "Key record": "密钥记录",
+  "{state} · updated {time}": "{state} · 更新于 {time}",
+  "Encrypted records in this account": "该账号的加密记录数",
+  "Ciphertext storage used by this account": "该账号密文占用的存储",
+  "Devices holding a sync cursor": "持有同步游标的设备",
+  "Recorded sync changes": "已记录的同步变更",
+  "Forgotten": "遗忘数",
+  "Entities removed from the sync layer": "已从同步层移除的实体",
+  "Dataset breakdown": "数据集明细",
+  "This account has no data yet": "该账号暂无数据",
+  "One row per registered device: the last acknowledged device sequence and its sync cursor. A cursor behind device_seq means that device still has changes to pull.":
+    "每台已登记设备一行：最后确认的设备序号与同步游标。游标小于 device_seq 表示该设备还有变更待拉取。",
+  "No devices have synced yet": "暂无设备完成同步",
+  "Device sequence": "设备序号",
+  "Cursor": "游标",
+
+  // Datasets (/data/datasets)
+  "A dataset is one logical table inside every account vault (for example notes, files or a plugin ledger). Counts and sizes aggregate all accounts and always describe ciphertext.":
+    "数据集是每个账号保险库中的一个逻辑表（例如笔记、文件或插件台账）。计数与大小汇总所有账号，且始终描述密文。",
+  "No datasets registered yet": "还没有登记任何数据集",
+
+  // Devices & cursors (/data/devices)
+  "Per-device rows live on the account detail page": "逐设备的明细在账号详情页",
+  "The data-platform API has no global device list yet, so this page aggregates device counts per account. Open an account to see its device_seq, cursor and last-activity rows; nothing here invents data the server does not return.":
+    "数据平台接口暂未提供全局设备列表，因此本页按账号聚合设备数量。点开账号即可查看其 device_seq、游标和最近活跃记录；这里不会编造服务端没有返回的数据。",
+  "A device row appears here as a count. The account detail lists every device of that account with its device sequence and sync cursor.":
+    "这里每台设备只显示为数量。账号详情页会列出该账号的每台设备及其设备序号与同步游标。",
+  "View devices": "查看设备",
+
+  // Forgotten records (/data/forgotten)
+  "{count} forgotten entities": "共 {count} 条遗忘记录",
+  "Forgetting an entity leaves a tombstone so every device stops serving it. The record keeps the dataset name, the opaque entity ID, the account and the time — never the content.":
+    "遗忘一个实体会留下墓碑记录，让所有设备停止提供它。记录只保留数据集名、不可解析的实体 ID、账号与时间，从不包含内容。",
+  "No forgotten records": "暂无遗忘记录",
+  "Entity ID": "实体 ID",
+  "Forgotten at": "遗忘时间",
+
+  // Backup directory (/data/backups): honest empty state, no fabricated rows
+  "Not enabled yet": "尚未启用",
+  "Account-level backups are a later phase. Until then each device keeps its own local vault; the platform has no backup catalogue to query, so this page stays empty on purpose.":
+    "账号级备份属于后续阶段。在此之前每台设备各自保留本地保险库；平台还没有可查询的备份目录，所以本页有意保持为空。",
+  "Account-level backup directory is not enabled yet": "账号级备份目录尚未启用",
+  "Backups currently live in each device's local vault; this page will list the registered backup set and its footprint once the feature ships. No backup rows are shown because the server does not report any yet.":
+    "备份目前保存在各设备的本地保险库中；功能上线后，此处将展示已登记的备份清单与占用。服务端尚未上报任何备份，因此这里不显示任何备份记录。",
+  "Planned: backup catalogue, ciphertext size and last upload time": "规划中：备份清单、密文大小与最近上传时间",
+
+  // Glossary: data-platform concepts
+  "Entity": "实体",
+  "Ciphertext": "密文",
+  "Device cursor": "设备游标",
+  "The encrypted data layer behind RytenBench: every account has datasets (notes, files, plugin ledgers) synced across devices. The platform only stores ciphertext, so the console shows sizes, counts and sync cursors — never content.":
+    "RytenBench 背后的加密数据层：每个账号都有跨设备同步的数据集（笔记、文件、插件台账）。平台只保存密文，所以控制台只展示大小、计数与同步游标，从不展示内容。",
+  "One logical table/collection inside every account vault (for example notes, files or a plugin ledger). A dataset row aggregates every account that synced it.":
+    "每个账号保险库中的一个逻辑表/集合（例如笔记、文件或插件台账）。数据集行汇总所有同步过它的账号。",
+  "One encrypted record inside a dataset. Its ID is opaque to the server and its body is ciphertext, so the console can count and size entities but cannot read them.":
+    "数据集中的一条加密记录。其 ID 对服务端不可解析、内容为密文，因此控制台只能计数与统计大小，无法读取。",
+  "Data encrypted on the client before upload. The server and this console only ever see ciphertext, so no screen can decode user data; that is by design, not a missing permission.":
+    "在客户端加密后才上传的数据。服务端与本控制台只能看到密文，任何界面都无法解码用户数据；这是设计使然，不是权限不足。",
+  "The last acknowledged sync position of one device. A cursor behind the device sequence means that device still has changes to pull.":
+    "某台设备最后确认的同步位置。游标落后于设备序号，说明该设备还有变更待拉取。",
 }

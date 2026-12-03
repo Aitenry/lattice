@@ -1,6 +1,8 @@
 # Lattice administration console
 
-The web console for Lattice operators and administrators. It covers the admin plane of the platform API: users and devices, conversations and messages, delivery failures and the offline queue, media recordings, the audit log, the plugin catalog and review queue, server plugins, file formats, dynamic configuration, and key management.
+The web console for Lattice operators and administrators. Its first-class area is the **data platform** (encrypted entity counts, per-account/dataset ciphertext footprints, device sync cursors, forgotten records); it also covers the rest of the admin plane: users and devices, conversations and messages, delivery failures and the offline queue, media recordings, the audit log, the plugin catalog and review queue, server plugins, file formats, dynamic configuration, and key management.
+
+The product is zero-knowledge: platform-side numbers describe **ciphertext** and index metadata, so the console can size data but never read user content.
 
 Stack: Vite 5, React 18, TypeScript 5, Ant Design 5, Axios 1.7.
 
@@ -57,37 +59,45 @@ web/
 │   │   └── rbac.ts            Capability matrix, role labels, role colours
 │   ├── components/            Shared drawers, dialogs, tags, avatars, JSON viewer, help tips
 │   ├── i18n/                  English source strings and the Simplified Chinese overlay
-│   ├── layout/AppLayout.tsx   Navigation, top bar, language and theme switches, account menu
+│   ├── layout/AppLayout.tsx   Three-level navigation (group → subgroup → page), top bar, language and theme switches, account menu
 │   ├── lib/                   SSE client, formatting, labels, CSV export, ULID helper
-│   └── pages/                 Login and 18 console pages
+│   └── pages/                 Login and the console pages (data platform + admin plane)
 └── README.md
 ```
 
 ## Pages
 
-| Page | Route | Access | Purpose |
-| --- | --- | --- | --- |
-| Dashboard | `/` | admin, ops | Live online counts, node health, dependency health; pushed over one SSE stream, with REST polling only as a fallback |
-| Users | `/users` | admin, ops | Search accounts; create accounts; edit profile; reset password; change role; set quota; suspend, resume, or purge |
-| Devices | `/devices` | admin, ops, user | Registered devices and fingerprints; revoke a device |
-| Server nodes | `/nodes` | admin, ops | Node table with health, heartbeat, and drain controls |
-| Media recordings | `/recordings` | admin, ops | Recording index, metadata, manifest, and segment download |
-| Conversations | `/conversations` | admin, ops, user | Conversation list and members; message counts |
-| Broadcast topics | `/topics` | admin, ops, user | Topic subscriptions and retained history |
-| Message search | `/messages` | admin, ops, user | Message metadata and per-device delivery state; no payload content |
-| Delivery failures | `/dlq` | admin, ops | Dead-letter entries and replay |
-| Offline queue | `/queue` | admin, ops | Pending depth per user or device; purge with a cutoff |
-| Audit log | `/audit` | admin, ops | Administrative and security events |
-| Plugin hub | `/hub` | admin, ops, user | Browse, publish, download, install, and manage desktop plugins |
-| My plugin data | `/hub-data` | admin, ops, user | Read-only view of the signed-in account's synced install records and JSON data snapshots |
-| Plugin review | `/hub-review` | admin | Approve or reject submitted plugin versions |
-| Server plugins | `/plugins` | admin | Format-plugin registry and WASM runtime status |
-| File formats | `/formats` | admin, ops | Registered format handlers and their capabilities |
-| Dynamic config | `/config` | admin | Runtime limits, feature switches, and rollout percentages |
-| Key management | `/keys` | admin | Current signing key, overlap window, rotation |
-| Login | `/login` | public | Credential and device-fingerprint sign-in |
+The console is **three levels deep everywhere: group → subgroup → page**. The landing page is the data overview (`/` and `/login` redirect there for operators/admins; a regular account lands on the plugin repository). The old live dashboard moved to `/overview`.
 
-The navigation groups pages by task, not by endpoint: the dashboard is pinned above six collapsible groups, and opening one group closes the previous one. The groups are **Messaging**, **Users & devices**, **Operations**, **Plugins & extensions**, **Platform settings**, and **Compliance**.
+| Group / subgroup | Page | Route | Access | Purpose |
+| --- | --- | --- | --- | --- |
+| Data platform / Storage | Data overview | `/data` | admin, ops | Platform totals (accounts, entities, ciphertext bytes, devices, changes), dataset table, top accounts; refresh + error/empty states |
+| Data platform / Storage | Account data | `/data/accounts` | admin, ops | Searchable, server-paged account footprint list; row click opens the account detail |
+| Data platform / Storage | Account detail | `/data/accounts/:id` | admin, ops | Dataset breakdown, device cursors, escrowed key-record status, totals |
+| Data platform / Storage | Datasets | `/data/datasets` | admin, ops | Every dataset with its accounts, entities, ciphertext bytes and last activity |
+| Data platform / Sync | Devices & cursors | `/data/devices` | admin, ops | Per-account device counts; per-device `device_seq`/cursor rows live in the account detail (the contract has no global device list) |
+| Data platform / Sync | Forgotten records | `/data/forgotten` | admin, ops | Paged tombstones: dataset, opaque entity ID, account, time |
+| Data platform / Backups | Backup directory | `/data/backups` | admin, ops | Honest empty state: account-level backups are not enabled yet (device-local vaults only) |
+| Operations / Services | Dashboard | `/overview` | admin, ops | Live online counts, node health, dependency health over SSE, with REST polling only as a fallback |
+| Plugins / Repository | Plugin repository | `/hub` | admin, ops, user | Browse, publish, download, install, and manage desktop plugins |
+| Plugins / Repository | Plugin review | `/hub-review` | admin | Approve or reject submitted plugin versions |
+| Plugins / Runtime | Server plugins | `/plugins` | admin | Format-plugin registry and WASM runtime status |
+| Plugins / Runtime | File formats | `/formats` | admin, ops | Registered format handlers and their capabilities |
+| Messaging / Conversations | Conversation list | `/conversations` | admin, ops, user | Conversation list and members; message counts |
+| Messaging / Content | Message search | `/messages` | admin, ops, user | Message metadata and per-device delivery state; no payload content |
+| Messaging / Content | Broadcast topics | `/topics` | admin, ops, user | Topic subscriptions and retained history |
+| Users & devices / Accounts | Users | `/users` | admin, ops | Search accounts; create accounts; edit profile; reset password; change role; set quota; suspend, resume, or purge |
+| Users & devices / Devices | Login devices | `/devices` | admin, ops, user | Registered devices and fingerprints; revoke a device |
+| Operations / Services | Server nodes | `/nodes` | admin, ops | Node table with health, heartbeat, and drain controls |
+| Operations / Services | Offline queue | `/queue` | admin, ops | Pending depth per user or device; purge with a cutoff |
+| Operations / Services | Delivery failures | `/dlq` | admin, ops | Dead-letter entries and replay |
+| Operations / Media | Media recordings | `/recordings` | admin, ops | Recording index, metadata, manifest, and segment download |
+| Compliance / Audit | Audit log | `/audit` | admin, ops | Administrative and security events |
+| Platform settings / Configuration | Dynamic config | `/config` | admin | Runtime limits, feature switches, and rollout percentages |
+| Platform settings / Security | Key management | `/keys` | admin | Current signing key, overlap window, rotation |
+| — | Login | `/login` | public | Credential and device-fingerprint sign-in |
+
+The sidebar renders one group at a time (nested accordion: one group and one subgroup open), and the header breadcrumb is `group / subgroup / page`. Plugin data snapshots are **not browsable in the console**: there is no page, route, or link that shows an account's synced plugin JSON.
 
 ## Visual and copy conventions
 
@@ -95,7 +105,7 @@ These rules keep the console consistent and readable. They are reviewed as part 
 
 **Colours come from one source.** Primary, sidebar, background, card, border, and status colours live in `theme.ts`. Pages use antd tokens or the CSS variables injected by `ThemeProvider`; components never hard-code hex values. Status colours are semantic: green healthy, red failed, orange warning, blue processing.
 
-**One navigation grid.** Every sidebar row is the same 36px line with a 16px icon and a 14px label: level 1 (the pinned dashboard and each group header) sits on the rail gutter (icon at 20px, label at 46px), and level 2 (a group's children) steps in exactly one column (icon at 34px, label at 60px), so depth never adds more than a single 14px step. Row height, icon size, type size and both indents are `--nav-*` variables on `.sider-menu` in `styles.css`; change them there, not per rule. Second-level labels are short noun phrases (`Plugin hub`, `My plugin data`, `Server nodes`, …) so the column reads as one block.
+**One navigation grid.** Every sidebar row is the same 36px line with a 16px icon and a 14px label: level 1 (a product area) sits on the rail gutter (icon at 20px, label at 46px), level 2 (a subgroup) steps in one column (icon at 34px, label at 60px), and level 3 (the destination pages) steps in one more (icon at 48px, label at 74px). Every step is the same 14px, so depth never adds a second, larger indent. Row height, icon size, type size and the three indents are `--nav-*` variables on `.sider-menu` in `styles.css`; change them there, not per rule. Labels are short noun phrases (`Storage`, `Device cursors`, `Server nodes`, …) so the column reads as one block.
 
 **Light and dark themes.** The top-bar toggle switches the antd algorithm and the CSS variable set. The choice is stored in `localStorage['lattice.admin.theme']`; light is the default so the visual baseline is stable. Theme switching changes colour only, never layout.
 
@@ -133,7 +143,7 @@ These rules keep the console consistent and readable. They are reviewed as part 
 
 **Idempotency.** Every write sends an `Idempotency-Key` (a ULID). A retry after a `401` reuses the same key, so the server returns the first result instead of repeating side effects.
 
-**No payload display.** In zero-knowledge mode the server has no plaintext. The message search page shows metadata and delivery state only. The inspectable-mode content endpoint is intentionally not integrated into this console, to avoid casual content access.
+**No payload display.** In zero-knowledge mode the server has no plaintext. The message search page shows metadata and delivery state only. The inspectable-mode content endpoint is intentionally not integrated into this console, to avoid casual content access. The data-platform pages follow the same rule: `/v1/admin/data` returns aggregate ciphertext sizes, entity counts, device cursors and timestamps, never payloads, and there is deliberately **no plugin-data browser** (install/version/review metadata is shown; synced plugin JSON is not).
 
 **Plugin publication and download.** Publishing is two steps: submit metadata, then upload the package bytes to the returned path with a client-computed SHA-256. A version is not visible until both steps succeed. Downloads require an `Authorization` header and end in a presigned object-storage redirect; the console fetches the final bytes as a blob, verifies SHA-256 in the browser, and saves the file. Object storage must allow the console origin through CORS for this flow to work across origins.
 
@@ -143,7 +153,8 @@ The UI hides actions a role cannot perform. The server re-checks every request a
 
 | Capability | user | ops | admin |
 | --- | --- | --- | --- |
-| Read own account, devices, conversations, messages, topics, and hub data | yes | yes | yes |
+| Read own account, devices, conversations, messages, and topics | yes | yes | yes |
+| Read the data-platform footprint (accounts, datasets, ciphertext sizes, device cursors, forgotten records) | no | yes | yes |
 | Read other accounts' data (users, devices, conversations, messages, audit, queue, recordings) | no | yes | yes |
 | Operate (suspend, revoke any device, drain, replay, purge queue) | no (own device revoke only) | yes | yes |
 | Mutate (create account, change role, quota, purge, plugins, formats, config, key rotation) | no | no | yes |
@@ -157,15 +168,18 @@ Media recordings remain ops/admin-only: the recording index has no participant a
 
 `npm run verify` performs the TypeScript check and the production build. For UI changes, also verify the following manually against a running dev stack:
 
-1. Sign in as each role and confirm the visible menu matches the permissions table.
-2. Open the dashboard and confirm online, node, and dependency blocks update over SSE without a page reload.
-3. Load every list page at 1440×900 and 1280×800 and confirm no horizontal scrolling and no clipped columns.
-4. Toggle light and dark themes and confirm every surface and status colour remains readable.
-5. Perform one destructive action with a reason, confirm it succeeds, then repeat without a reason and confirm the server rejects it.
-6. Publish a plugin version, confirm it stays invisible in the catalog until an administrator approves it, then download it and confirm the SHA-256 check passes.
+1. Sign in as each role and confirm the visible menu matches the permissions table (admin/ops: all seven groups; user: Plugins, Messaging and Users & devices only).
+2. Open the data platform (`/data`, `/data/accounts`, one account detail, `/data/datasets`, `/data/forgotten`) with a seeded account and confirm the ciphertext counts render, every page has loading/error/empty states, and no content view is reachable; `/data/backups` must stay an honest empty state.
+3. Open the dashboard (`/overview`) and confirm online, node, and dependency blocks update over SSE without a page reload.
+4. Load every list page at 1440×900 and 1280×800 and confirm no horizontal scrolling and no clipped columns.
+5. Toggle light and dark themes and confirm every surface and status colour remains readable.
+6. Perform one destructive action with a reason, confirm it succeeds, then repeat without a reason and confirm the server rejects it.
+7. Publish a plugin version, confirm it stays invisible in the catalog until an administrator approves it, then download it and confirm the SHA-256 check passes.
 
 ## Current scope
 
+- The data platform area is read-only: it reports ciphertext footprints, entity/dataset counts and sync cursors. Account-level backup upload is a later phase, so `/data/backups` is an honest empty state and the API call does not exist yet.
+- Plugin data snapshots are not browsable from the console: the plugin hub shows install, version and review metadata only.
 - Message content is not shown; only metadata and delivery state are available in zero-knowledge mode.
 - Media recordings support metadata, manifest, and full-segment download. There is no in-browser playback or MP4/OGG packaging because the server stores raw segments without transcoding.
 - Key rotation shows the accepted state and the dual-key window; it does not poll for completion.

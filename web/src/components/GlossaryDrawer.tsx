@@ -49,8 +49,24 @@ const CONCEPTS: { term: string; alias?: string; desc: string }[] = [
     desc: 'Third-party plugin repository for desktop clients: users publish plugin packages, others browse, download and install them; install records and plugin settings follow the account across devices. The platform only stores and distributes packages and does not execute plugin code. Server plugins are server-side format processors — a different thing.',
   },
   {
-    term: 'Plugin data',
-    desc: 'The install record plus the JSON snapshot that RytenBench syncs to the platform for a plugin (≤256 KiB). Stored per account and used to restore installs and resolve sync conflicts when switching devices. The console shows it read-only; the platform never executes plugin code.',
+    term: 'Data platform',
+    desc: 'The encrypted data layer behind RytenBench: every account has datasets (notes, files, plugin ledgers) synced across devices. The platform only stores ciphertext, so the console shows sizes, counts and sync cursors — never content.',
+  },
+  {
+    term: 'Dataset',
+    desc: 'One logical table/collection inside every account vault (for example notes, files or a plugin ledger). A dataset row aggregates every account that synced it.',
+  },
+  {
+    term: 'Entity',
+    desc: 'One encrypted record inside a dataset. Its ID is opaque to the server and its body is ciphertext, so the console can count and size entities but cannot read them.',
+  },
+  {
+    term: 'Ciphertext',
+    desc: 'Data encrypted on the client before upload. The server and this console only ever see ciphertext, so no screen can decode user data; that is by design, not a missing permission.',
+  },
+  {
+    term: 'Device cursor',
+    desc: 'The last acknowledged sync position of one device. A cursor behind the device sequence means that device still has changes to pull.',
   },
   {
     term: 'File formats',
