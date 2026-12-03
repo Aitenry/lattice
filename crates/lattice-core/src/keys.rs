@@ -138,6 +138,9 @@ pub mod tasks {
     pub const HUB_DRAFT_CLEAN: &str = "hub-draft-clean";
     /// Plugin hub: objects of `removed` versions are reclaimed after 30 days (⑥ §2.6)
     pub const HUB_OBJECT_GC: &str = "hub-object-gc";
+    /// Data platform: prune change history / stored batch outcomes past `[data] retention_days`
+    /// (client RFC §5; one contiguous stream prefix per account, `min_cursor` floor).
+    pub const DATA_PRUNE: &str = "data-prune";
 }
 
 #[cfg(test)]

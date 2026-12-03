@@ -173,6 +173,15 @@ chunk_part = 262144
 protocol_version = 1
 protocol_min_supported = 1
 
+[data]
+# Account-scoped data-platform change-history retention (client RFC §5). The daily `data-prune`
+# maintenance job keeps `data_changes`/`data_batches` bounded: it prunes the old contiguous prefix
+# of each account's dense change stream older than the window (advancing that account's `min_cursor`
+# floor; clients below it rebuild from /v1/data/snapshot) and drops expired stored batch outcomes.
+# Entity heads are never pruned, so snapshots stay complete.
+# Override at deploy time with LATTICE__DATA__RETENTION_DAYS; 0 = keep forever (unbounded growth).
+retention_days = 30
+
 [admin]
 # The password is injected via LATTICE__ADMIN__BOOTSTRAP_PASSWORD (rotate immediately after the account is
 # created on first start and clear that environment variable)

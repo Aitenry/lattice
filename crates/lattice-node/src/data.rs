@@ -11,6 +11,7 @@
 //! - `POST   /v1/data/changes:push` — apply one device batch, ack/duplicate/conflict per change;
 //! - `GET    /v1/data/changes` — global (per-account) change stream ordered by `seq`;
 //! - `GET    /v1/data/snapshot` — current live heads per dataset;
+//! - `GET    /v1/data/heads` — every entity head (including delete tombstones) for reconciliation;
 //! - `DELETE /v1/data/entities/{dataset}/{entity_id}` — forget one entity forever;
 //! - `GET    /v1/data/key-record` — the account's one opaque vault key escrow record (`404` unset);
 //! - `PUT    /v1/data/key-record` — store that record (opaque, already-encrypted, at most 4 KiB);
@@ -61,8 +62,54 @@
 //! Storage
 //! -------
 //! Tables and indexes are defined in `migrations/0013_data_platform.sql` (change stream, heads,
-//! devices, batches, forget markers), `0014_data_key_escrow.sql` (vault key escrow record) and
-//! `0015_data_backups.sql` (backup catalog).
+//! devices, batches, forget markers), `0014_data_key_escrow.sql` (vault key escrow record),
+//! `0015_data_backups.sql` (backup catalog) and `0016_data_retention.sql` (`min_cursor` floor and
+//! the retention scan indexes).
+//!
+//! Retention and pruning (bounded growth)
+//! --------------------------------------
+//! `[data] retention_days` (default 30; `0` = keep forever) bounds `data_changes` and
+//! `data_batches`. A daily maintenance job (`jobs.rs` `data-prune`, also once shortly after startup)
+//! calls [`prune_history_once`], which walks every account and
+//! [`prune_account`]s it in bounded batches.
+//!
+//! **Invariant: pruning deletes one contiguous prefix of the dense account stream, never a hole.**
+//! The client verifies that a pulled page starts at `cursor + 1` and is dense, so per-entity row
+//! deletion is not allowed. Let `floor` be the last deleted `seq` for an account. Pruning deletes
+//! exactly the rows with `seq <= floor`; the retained rows are `floor + 1..next_seq` and stay dense.
+//! The account's `min_cursor` becomes `floor + 1` (monotonic, never above `next_seq` because the
+//! newest row is always retained).
+//!
+//! `floor` is chosen conservatively: it is the last `seq` before the first row whose `created_at` is
+//! inside the retention window, clamped so the newest row survives (`floor <= next_seq - 1`). Rows
+//! are therefore only deleted when the whole prefix up to them is older than the window; nothing
+//! recent is ever pruned. Heads (`data_entity_heads`, the authoritative current state and the only
+//! source of snapshots) are never touched.
+//!
+//! How a client converges:
+//! - A client with `cursor >= floor` has already applied every deleted row, so it keeps pulling
+//!   contiguous pages (`seq = cursor + 1, ...`); `min_cursor = floor + 1` is not a fallback signal
+//!   for it (`min_cursor <= cursor + 1`).
+//! - A client with `cursor < floor` is behind the retained prefix. The pull response carries
+//!   `min_cursor > cursor + 1` and an empty page (`has_more = false`, cursor unchanged); the client
+//!   rebuilds from `GET /v1/data/snapshot`, whose per-dataset `replace` applies the snapshot's
+//!   omissions as deletes. What it can lose is only its own local edit history before the retention
+//!   window (old superseded values); the current state it rebuilds is complete because heads are
+//!   authoritative and snapshots read heads only.
+//! - Pulling changes is not the only reader of `data_changes`: `op_id` dedup and stored batch
+//!   outcomes live there / in `data_batches`. After > `retention_days` a lost-ack replay of a very
+//!   old `device_seq` no longer finds its stored outcome and is answered with the contract `409`
+//!   `device_sequence_gap` (the client must reset that device's sequence); an `op_id` older than the
+//!   window is no longer recognized as a duplicate (the head/`base_cursor` conflict check still
+//!   prevents it from overwriting newer state). One documented corner: a lost-ack replay of the
+//!   *first* batch of the current device epoch (`device_seq = 1`) whose `op_id`s were all pruned
+//!   looks like a wiped-device outbox and opens a new epoch; its changes are then re-applied (the
+//!   per-entity `base_cursor` conflict check still protects newer heads).
+//!
+//! `GET /v1/data/heads` supports incremental reconciliation (client RFC guarantee 5): it returns the
+//! same `RemoteChange` shape as snapshot entities but for **every** head, including
+//! `op = delete` tombstones (a snapshot omits deletes because it replaces whole datasets; a
+//! reconciler needs the explicit tombstones).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -147,6 +194,24 @@ const EMPTY_PAYLOAD_HASH: &str =
     "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 // ---------------------------------------------------------------------------
+// Retention constants (see the module docs "Retention and pruning")
+// ---------------------------------------------------------------------------
+
+/// Change rows (`data_changes`) deleted per pruning statement. A bounded batch keeps the DELETE and
+/// the `min_cursor` update short, so a maintenance round never holds long locks or hits the PG
+/// statement timeout; the rest of the prefix is pruned by the next batch / next daily run.
+pub const DATA_PRUNE_BATCH_ROWS: i64 = 10_000;
+/// Maximum number of change-row batches pruned per account per round (10 × 10k = 100k rows). A
+/// backlog beyond that is pruned over subsequent daily rounds; the account stream remains bounded
+/// for any write rate below ~100k changes/day/account.
+pub const DATA_PRUNE_MAX_BATCHES_PER_ACCOUNT: usize = 10;
+/// Stored batch outcomes (`data_batches`) deleted per pruning statement (same rationale as
+/// [`DATA_PRUNE_BATCH_ROWS`]).
+pub const DATA_PRUNE_BATCH_OUTCOMES: i64 = 10_000;
+/// Maximum number of batch-outcome batches pruned per account per round.
+pub const DATA_PRUNE_MAX_BATCH_OUTCOME_BATCHES: usize = 10;
+
+// ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
 
@@ -163,6 +228,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         )
         .route("/v1/data/changes", get(pull))
         .route("/v1/data/snapshot", get(snapshot))
+        .route("/v1/data/heads", get(heads))
         .route("/v1/data/entities/:dataset/:entity_id", delete(forget))
         .route(
             "/v1/data/key-record",
@@ -284,8 +350,27 @@ async fn snapshot(
     Ok(Json(SnapshotResponse {
         entities: snapshot.entities,
         cursor: snapshot.cursor,
+        min_cursor: snapshot.min_cursor,
     })
     .into_response())
+}
+
+/// `GET /v1/data/heads?datasets=a,b` — every entity head, including delete tombstones.
+///
+/// Same `RemoteChange` item shape as the snapshot (and the pull stream), so an incremental
+/// reconciler can compare `seq`/`payload_hash` per `(dataset, entity_id)`. Unlike the snapshot it
+/// also returns `op = delete` heads: a reconciler needs the explicit tombstones (a snapshot conveys
+/// deletes only implicitly, by replacing whole datasets and omitting them).
+async fn heads(
+    State(st): State<Arc<AppState>>,
+    user: AuthUser,
+    Query(q): Query<SnapshotQuery>,
+) -> ApiResult<Response> {
+    let datasets = parse_snapshot_datasets(q.datasets.as_deref())?;
+    let heads = store_heads(&st.db, &user.user_id, datasets.as_deref())
+        .await
+        .map_err(DataError::into_api_err)?;
+    Ok(Json(HeadsResponse { heads }).into_response())
 }
 
 /// `DELETE /v1/data/entities/{dataset}/{entity_id}` — forget one entity forever.
@@ -507,6 +592,16 @@ struct PullResponse {
 struct SnapshotResponse {
     entities: BTreeMap<String, Vec<RemoteChange>>,
     cursor: i64,
+    /// Retention floor (oldest retained `seq`; `0` when nothing was ever pruned). Informational for
+    /// the snapshot fallback (the client sets its cursor from `cursor`), served for contract symmetry
+    /// with the pull page.
+    min_cursor: i64,
+}
+
+/// `GET /v1/data/heads` body: flat list of every entity head (upserts **and** delete tombstones).
+#[derive(Debug, Serialize)]
+struct HeadsResponse {
+    heads: Vec<RemoteChange>,
 }
 
 /// `PUT /v1/data/key-record` body: the client's opaque, already-encrypted record string.
@@ -952,6 +1047,48 @@ struct PullPage {
 struct SnapshotPage {
     entities: BTreeMap<String, Vec<RemoteChange>>,
     cursor: i64,
+    min_cursor: i64,
+}
+
+/// Retention budget for one [`prune_account`] round: bounded DELETE statements (see
+/// [`DATA_PRUNE_BATCH_ROWS`] and the other retention constants). Tests use a tiny budget to prove
+/// the per-round bound; the jobs use [`PruneBudget::default`].
+#[derive(Debug, Clone, Copy)]
+struct PruneBudget {
+    /// Maximum `data_changes` rows deleted per DELETE statement.
+    change_batch_rows: i64,
+    /// Maximum number of change batches per account per round.
+    change_batches: usize,
+    /// Maximum `data_batches` rows deleted per DELETE statement.
+    outcome_batch_rows: i64,
+    /// Maximum number of batch-outcome batches per account per round.
+    outcome_batches: usize,
+}
+
+impl Default for PruneBudget {
+    fn default() -> Self {
+        PruneBudget {
+            change_batch_rows: DATA_PRUNE_BATCH_ROWS,
+            change_batches: DATA_PRUNE_MAX_BATCHES_PER_ACCOUNT,
+            outcome_batch_rows: DATA_PRUNE_BATCH_OUTCOMES,
+            outcome_batches: DATA_PRUNE_MAX_BATCH_OUTCOME_BATCHES,
+        }
+    }
+}
+
+/// What one retention pruning round did (logged by the job; also the test assertion surface).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PruneSummary {
+    /// Accounts whose sequence row was inspected.
+    pub accounts_scanned: u64,
+    /// Accounts where at least one change row or stored batch outcome was deleted.
+    pub accounts_pruned: u64,
+    /// `data_changes` rows deleted.
+    pub changes_deleted: u64,
+    /// `data_batches` rows deleted.
+    pub batches_deleted: u64,
+    /// Accounts whose `min_cursor` floor advanced.
+    pub min_cursors_advanced: u64,
 }
 
 /// Insert the account sequence row if missing and lock it. Holding this row lock serialises all
@@ -1324,8 +1461,60 @@ async fn store_push(db: &PgPool, account: &str, req: &PushRequest) -> DbResult<(
     Ok((outcome, current_seq))
 }
 
+/// Account sequence state: `(next_seq, min_cursor)`, `(0, 0)` for an account with no sequence row.
+async fn load_account_cursor(conn: &mut PgConnection, account: &str) -> DbResult<(i64, i64)> {
+    let row: Option<(i64, i64)> =
+        sqlx::query_as("select next_seq, min_cursor from data_account_seq where account_id = $1")
+            .bind(account)
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(row.unwrap_or((0, 0)))
+}
+
+/// Effective retention floor of an account: the oldest `seq` a client may still pull incrementally.
+///
+/// It is the larger of the stored `min_cursor` (written by pruning) and the oldest row that actually
+/// exists. The stored value alone could lag behind reality if rows disappeared by another path;
+/// taking the oldest present row keeps the fallback signal sound. `0` when the account has no
+/// changes at all.
+async fn effective_min_cursor(conn: &mut PgConnection, account: &str) -> DbResult<i64> {
+    let (next_seq, stored_min) = load_account_cursor(conn, account).await?;
+    if next_seq == 0 {
+        return Ok(0);
+    }
+    let oldest: Option<i64> =
+        sqlx::query_scalar("select min(seq) from data_changes where account_id = $1")
+            .bind(account)
+            .fetch_one(&mut *conn)
+            .await?;
+    Ok(stored_min.max(oldest.unwrap_or(stored_min)))
+}
+
 /// One page of the dense per-account change stream.
+///
+/// When the client's cursor is behind the retention floor (`cursor + 1 < min_cursor`) the page is
+/// intentionally empty and only carries the floor: the client detects `min_cursor > cursor + 1` and
+/// rebuilds from `/v1/data/snapshot` (returning rows would start after a hole and violate the
+/// client's contiguity check). Clients at or above the floor get the normal contiguous page.
 async fn store_pull(db: &PgPool, account: &str, cursor: i64, limit: i64) -> DbResult<PullPage> {
+    // The floor and the page must come from one point in time: a prune that commits between two
+    // separate reads could otherwise delete rows below the page start while the floor still reads
+    // old, leaking a page with a hole to a client that expects it to be contiguous.
+    let mut tx = db.begin().await.map_err(DataError::Db)?;
+    sqlx::query("set transaction isolation level repeatable read")
+        .execute(&mut *tx)
+        .await?;
+    let min_cursor = effective_min_cursor(&mut *tx, account).await?;
+    if min_cursor > 0 && cursor + 1 < min_cursor {
+        tx.commit().await.map_err(DataError::Db)?;
+        return Ok(PullPage {
+            changes: Vec::new(),
+            cursor,
+            has_more: false,
+            min_cursor,
+        });
+    }
+
     let rows = sqlx::query(
         "select seq, dataset, entity_id, op, hlc, payload, payload_hash \
          from data_changes where account_id = $1 and seq > $2 \
@@ -1334,8 +1523,9 @@ async fn store_pull(db: &PgPool, account: &str, cursor: i64, limit: i64) -> DbRe
     .bind(account)
     .bind(cursor)
     .bind(limit + 1) // one extra row answers `has_more` without a second count query
-    .fetch_all(db)
+    .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await.map_err(DataError::Db)?;
 
     let mut changes: Vec<RemoteChange> = Vec::with_capacity(rows.len().min(limit as usize));
     for row in &rows {
@@ -1346,30 +1536,31 @@ async fn store_pull(db: &PgPool, account: &str, cursor: i64, limit: i64) -> DbRe
         changes.truncate(limit as usize);
     }
     let page_cursor = changes.last().map(|change| change.seq).unwrap_or(cursor);
-
-    // Oldest retained change; 0 when the account has no changes yet. Retention/pruning is not
-    // implemented, so this is normally 1 and the client never has to fall back to a snapshot.
-    let oldest: Option<i64> = sqlx::query_scalar(
-        "select seq from data_changes where account_id = $1 order by seq asc limit 1",
-    )
-    .bind(account)
-    .fetch_optional(db)
-    .await?;
     Ok(PullPage {
         changes,
         cursor: page_cursor,
         has_more,
-        min_cursor: oldest.unwrap_or(0),
+        min_cursor,
     })
 }
 
 /// Current live heads, optionally restricted to `datasets`; deleted and forgotten entities are
 /// omitted because a snapshot has no history to convey the deletion.
+///
+/// The entity rows and the cursor/floor are read in one repeatable-read transaction so the
+/// snapshot is internally consistent: after a retention fallback the client sets its cursor to
+/// `cursor`, and a change committed between the two reads would otherwise be skipped (applied
+/// before it was read). `min_cursor` is served for contract symmetry; the client uses `cursor`.
 async fn store_snapshot(
     db: &PgPool,
     account: &str,
     datasets: Option<&[String]>,
 ) -> DbResult<SnapshotPage> {
+    let mut tx = db.begin().await.map_err(DataError::Db)?;
+    // The snapshot must be a point-in-time view: repeatable read pins both SELECTs to one snapshot.
+    sqlx::query("set transaction isolation level repeatable read")
+        .execute(&mut *tx)
+        .await?;
     let rows = match datasets {
         Some(datasets) => {
             sqlx::query(
@@ -1385,7 +1576,7 @@ async fn store_snapshot(
             )
             .bind(account)
             .bind(datasets.to_vec())
-            .fetch_all(db)
+            .fetch_all(&mut *tx)
             .await?
         }
         None => {
@@ -1400,7 +1591,7 @@ async fn store_snapshot(
                  order by h.dataset, h.entity_id",
             )
             .bind(account)
-            .fetch_all(db)
+            .fetch_all(&mut *tx)
             .await?
         }
     };
@@ -1413,15 +1604,50 @@ async fn store_snapshot(
             .or_default()
             .push(change);
     }
-    let cursor: Option<i64> =
-        sqlx::query_scalar("select next_seq from data_account_seq where account_id = $1")
-            .bind(account)
-            .fetch_optional(db)
-            .await?;
+    let (cursor, _) = load_account_cursor(&mut *tx, account).await?;
+    let min_cursor = effective_min_cursor(&mut *tx, account).await?;
+    tx.commit().await.map_err(DataError::Db)?;
     Ok(SnapshotPage {
         entities,
-        cursor: cursor.unwrap_or(0),
+        cursor,
+        min_cursor,
     })
+}
+
+/// Every entity head, optionally restricted to `datasets`; unlike the snapshot this includes
+/// `op = delete` tombstones (forgotten entities' heads are tombstones too), which is what an
+/// incremental reconciler needs to converge without replacing whole datasets.
+async fn store_heads(
+    db: &PgPool,
+    account: &str,
+    datasets: Option<&[String]>,
+) -> DbResult<Vec<RemoteChange>> {
+    let rows = match datasets {
+        Some(datasets) => {
+            sqlx::query(
+                "select h.dataset, h.entity_id, h.seq, h.op, h.hlc, h.payload, h.payload_hash \
+                 from data_entity_heads h \
+                 where h.account_id = $1 and h.dataset = any($2::text[]) \
+                 order by h.dataset, h.entity_id",
+            )
+            .bind(account)
+            .bind(datasets.to_vec())
+            .fetch_all(db)
+            .await?
+        }
+        None => {
+            sqlx::query(
+                "select h.dataset, h.entity_id, h.seq, h.op, h.hlc, h.payload, h.payload_hash \
+                 from data_entity_heads h \
+                 where h.account_id = $1 \
+                 order by h.dataset, h.entity_id",
+            )
+            .bind(account)
+            .fetch_all(db)
+            .await?
+        }
+    };
+    rows.iter().map(remote_change_from_row).collect()
 }
 
 fn remote_change_from_row(row: &sqlx::postgres::PgRow) -> DbResult<RemoteChange> {
@@ -1567,6 +1793,175 @@ async fn store_forget(
     .await?;
     tx.commit().await.map_err(DataError::Db)?;
     Ok(true)
+}
+
+/// What one account's pruning round did.
+#[derive(Debug, Clone, Copy, Default)]
+struct PruneAccountOutcome {
+    pub changes_deleted: u64,
+    pub batches_deleted: u64,
+    pub min_cursor_advanced: bool,
+}
+
+/// Last `seq` that may be deleted from one account's dense stream.
+///
+/// `max_seq` is the newest row present and `first_recent` is the smallest `seq` whose `created_at`
+/// is inside the retention window (`None` = every row is old). The result is the last `seq` of the
+/// prunable prefix; the newest row is always kept (`<= max_seq - 1`), which guarantees
+/// `min_cursor = floor + 1 <= next_seq` and gives clients at `cursor = floor` a contiguous next
+/// page instead of an empty one.
+fn prune_floor(max_seq: i64, first_recent: Option<i64>) -> i64 {
+    debug_assert!(max_seq >= 1);
+    let keep_newest = max_seq - 1;
+    match first_recent {
+        Some(first) => (first - 1).clamp(0, keep_newest),
+        None => keep_newest,
+    }
+}
+
+/// Prune one account in bounded batches: a contiguous prefix of the change stream plus expired
+/// stored batch outcomes. Never fails the caller: the returned `Result` only surfaces a database
+/// error for this account, which [`prune_history_once`] logs and skips.
+async fn prune_account(
+    db: &PgPool,
+    account: &str,
+    cutoff: DateTime<Utc>,
+    budget: PruneBudget,
+) -> DbResult<PruneAccountOutcome> {
+    let mut outcome = PruneAccountOutcome::default();
+
+    // 1) Change history: delete the contiguous prefix that is entirely older than the window.
+    //    `first_recent` is the first row still inside the window; everything before it may go.
+    let (max_seq, first_recent): (Option<i64>, Option<i64>) = sqlx::query_as(
+        "select max(seq), min(seq) filter (where created_at >= $2) \
+         from data_changes where account_id = $1",
+    )
+    .bind(account)
+    .bind(cutoff)
+    .fetch_one(db)
+    .await?;
+    if let Some(max_seq) = max_seq {
+        let (_, stored_min) = {
+            let mut conn = db.acquire().await.map_err(DataError::Db)?;
+            load_account_cursor(&mut conn, account).await?
+        };
+        // `min_cursor = floor + 1`; the previously pruned-through seq is `stored_min - 1`
+        // (`0` when nothing has ever been pruned).
+        let mut current_floor = stored_min.saturating_sub(1);
+        let floor = prune_floor(max_seq, first_recent);
+        for _ in 0..budget.change_batches {
+            if floor <= current_floor {
+                break;
+            }
+            // One bounded DELETE plus the floor update in one transaction: the floor only ever
+            // describes rows that are already gone, so a crash cannot make a client skip changes.
+            let mut tx = db.begin().await.map_err(DataError::Db)?;
+            // Same lock order as push/forget (account row first, then change rows): a prune that
+            // deleted rows first could deadlock with a concurrent forget, which locks the account
+            // row and then rewrites that entity's history rows.
+            sqlx::query("select 1 from data_account_seq where account_id = $1 for update")
+                .bind(account)
+                .execute(&mut *tx)
+                .await?;
+            let deleted: Vec<i64> = sqlx::query_scalar(
+                "delete from data_changes \
+                 where account_id = $1 and seq in ( \
+                   select seq from data_changes \
+                   where account_id = $1 and seq <= $2 order by seq limit $3) \
+                 returning seq",
+            )
+            .bind(account)
+            .bind(floor)
+            .bind(budget.change_batch_rows)
+            .fetch_all(&mut *tx)
+            .await?;
+            if deleted.is_empty() {
+                tx.rollback().await.map_err(DataError::Db)?;
+                break;
+            }
+            let through = deleted.iter().copied().max().unwrap_or(current_floor);
+            // `through <= max_seq - 1 <= next_seq - 1`, so the floor never passes the sequence.
+            sqlx::query(
+                "update data_account_seq set min_cursor = greatest(min_cursor, $2) \
+                 where account_id = $1",
+            )
+            .bind(account)
+            .bind(through + 1)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await.map_err(DataError::Db)?;
+            outcome.changes_deleted += deleted.len() as u64;
+            outcome.min_cursor_advanced = true;
+            current_floor = through;
+        }
+    }
+
+    // 2) Stored batch outcomes: a replayed `device_seq` this old is answered with the contract
+    //    `409 device_sequence_gap` (the client must reset that device's sequence).
+    for _ in 0..budget.outcome_batches {
+        let deleted = sqlx::query(
+            "delete from data_batches where ctid in ( \
+               select ctid from data_batches \
+               where account_id = $1 and created_at < $2 limit $3)",
+        )
+        .bind(account)
+        .bind(cutoff)
+        .bind(budget.outcome_batch_rows)
+        .execute(db)
+        .await?
+        .rows_affected();
+        outcome.batches_deleted += deleted;
+        if deleted < budget.outcome_batch_rows as u64 {
+            break;
+        }
+    }
+    Ok(outcome)
+}
+
+/// One retention round over every account: called by the daily `data-prune` maintenance job (and
+/// once shortly after startup). Deletion is idempotent and bounded per account, so a round that is
+/// interrupted or hits the batch budget simply continues on the next run.
+///
+/// `retention_days <= 0` disables pruning (returns an empty summary immediately). Per-account
+/// failures are logged and skipped so one broken account can never fail the round or the process.
+pub(crate) async fn prune_history_once(db: &PgPool, retention_days: i64) -> DbResult<PruneSummary> {
+    let mut summary = PruneSummary::default();
+    if retention_days <= 0 {
+        return Ok(summary);
+    }
+    // `chrono::Duration::days` panics on overflow; retention values are days and a saturated
+    // i64::MAX would only mean "never prune anything", so clamp to ~1000 years first.
+    let days = retention_days.min(365_000);
+    let cutoff = Utc::now() - ChronoDuration::days(days);
+    let accounts: Vec<String> = sqlx::query_scalar(
+        "select account_id from data_account_seq where next_seq > 0 \
+         union \
+         select distinct account_id from data_batches where created_at < $1 \
+         order by account_id",
+    )
+    .bind(cutoff)
+    .fetch_all(db)
+    .await?;
+    for account in &accounts {
+        summary.accounts_scanned += 1;
+        match prune_account(db, account, cutoff, PruneBudget::default()).await {
+            Ok(outcome) => {
+                if outcome.changes_deleted > 0 || outcome.batches_deleted > 0 {
+                    summary.accounts_pruned += 1;
+                }
+                summary.changes_deleted += outcome.changes_deleted;
+                summary.batches_deleted += outcome.batches_deleted;
+                if outcome.min_cursor_advanced {
+                    summary.min_cursors_advanced += 1;
+                }
+            }
+            Err(error) => {
+                // Retention is a side channel: never fail the maintenance round for one account.
+                tracing::warn!(account, error = ?error, "data retention: account prune failed; continuing");
+            }
+        }
+    }
+    Ok(summary)
 }
 
 /// Upsert the account's one opaque vault key escrow record.
@@ -2302,6 +2697,37 @@ mod tests {
             400
         );
     }
+
+    // ---- retention floor computation (no database) ----
+
+    #[test]
+    fn prune_floor_keeps_recent_rows_and_the_newest_row() {
+        // Nothing recent: every row is old, so the whole prefix except the newest row may go.
+        assert_eq!(prune_floor(10, None), 9);
+        assert_eq!(prune_floor(1, None), 0, "the newest (only) row is retained");
+        // The first row inside the window bounds the prefix: `first_recent - 1`.
+        assert_eq!(prune_floor(10, Some(6)), 5);
+        assert_eq!(prune_floor(10, Some(10)), 9);
+        assert_eq!(prune_floor(10, Some(2)), 1);
+        // A window that already starts at the first change prunes nothing.
+        assert_eq!(prune_floor(3, Some(1)), 0);
+        // The newest row is never included even when it is the only recent row.
+        assert_eq!(prune_floor(7, Some(7)), 6);
+    }
+
+    #[test]
+    fn prune_floor_never_reaches_the_current_sequence() {
+        // Invariant: `min_cursor = floor + 1 <= next_seq` (the newest row survives), so a client at
+        // `cursor = floor` can still pull a contiguous next page.
+        for max_seq in 1..=50i64 {
+            for first_recent in [None, Some(1), Some(max_seq / 2 + 1), Some(max_seq)] {
+                let floor = prune_floor(max_seq, first_recent);
+                assert!(floor < max_seq, "max_seq={max_seq} first={first_recent:?}");
+                assert!(floor >= 0);
+                assert!(floor + 1 <= max_seq);
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2374,6 +2800,62 @@ mod db_tests {
             .fetch_one(pool)
             .await
             .expect("count changes")
+    }
+
+    /// Backdate every change row with `seq <= through` so it falls outside a 30-day window.
+    async fn backdate_changes(pool: &PgPool, account: &str, through: i64, days: i64) {
+        sqlx::query(
+            "update data_changes set created_at = now() - make_interval(days => $3) \
+             where account_id = $1 and seq <= $2",
+        )
+        .bind(account)
+        .bind(through)
+        .bind(days as i32)
+        .execute(pool)
+        .await
+        .expect("backdate changes");
+    }
+
+    /// Backdate the stored outcome of one device batch (so retention considers it expired).
+    async fn backdate_batch(
+        pool: &PgPool,
+        account: &str,
+        device: &str,
+        device_seq: i64,
+        days: i64,
+    ) {
+        sqlx::query(
+            "update data_batches set created_at = now() - make_interval(days => $4) \
+             where account_id = $1 and device_id = $2 and device_seq = $3",
+        )
+        .bind(account)
+        .bind(device)
+        .bind(device_seq)
+        .bind(days as i32)
+        .execute(pool)
+        .await
+        .expect("backdate batch outcome");
+    }
+
+    async fn account_min_cursor(pool: &PgPool, account: &str) -> i64 {
+        sqlx::query_scalar("select min_cursor from data_account_seq where account_id = $1")
+            .bind(account)
+            .fetch_one(pool)
+            .await
+            .expect("read min_cursor")
+    }
+
+    async fn account_next_seq(pool: &PgPool, account: &str) -> i64 {
+        sqlx::query_scalar("select next_seq from data_account_seq where account_id = $1")
+            .bind(account)
+            .fetch_one(pool)
+            .await
+            .expect("read next_seq")
+    }
+
+    /// 30-day pruning cutoff used by the retention tests.
+    fn retention_cutoff() -> DateTime<Utc> {
+        Utc::now() - ChronoDuration::days(30)
     }
 
     // -- push: ack, duplicate, replay -----------------------------------------------------------
@@ -3260,5 +3742,448 @@ mod db_tests {
             .await
             .unwrap();
         assert_eq!(count_backups(&pool, &bob).await, 0);
+    }
+
+    // -- retention / pruning --------------------------------------------------------------------
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn retention_prunes_only_the_old_prefix_and_keeps_heads_and_snapshot(pool: PgPool) {
+        let account = seed_account(&pool).await;
+        let old: Vec<PushChange> = (0..4)
+            .map(|index| {
+                change(
+                    &uid(3000 + index),
+                    "notes.documents",
+                    &uid(4000 + index),
+                    ChangeOp::Upsert,
+                    0,
+                    index as u32 + 1,
+                )
+            })
+            .collect();
+        store_push(&pool, &account, &push("device-a", 1, old))
+            .await
+            .unwrap();
+        let recent: Vec<PushChange> = (0..3)
+            .map(|index| {
+                change(
+                    &uid(3100 + index),
+                    "notes.todos",
+                    &uid(4100 + index),
+                    ChangeOp::Upsert,
+                    0,
+                    index as u32 + 10,
+                )
+            })
+            .collect();
+        store_push(&pool, &account, &push("device-a", 2, recent))
+            .await
+            .unwrap();
+        assert_eq!(count_changes(&pool, &account).await, 7);
+        assert_eq!(account_min_cursor(&pool, &account).await, 0);
+
+        // Everything through seq 4 is older than the window; seq 5..7 are recent.
+        backdate_changes(&pool, &account, 4, 40).await;
+        let summary = prune_history_once(&pool, 30).await.unwrap();
+        assert_eq!(summary.changes_deleted, 4, "only the old prefix is pruned");
+        assert_eq!(summary.batches_deleted, 0);
+        assert_eq!(count_changes(&pool, &account).await, 3);
+        assert_eq!(account_min_cursor(&pool, &account).await, 5);
+        assert!(
+            account_min_cursor(&pool, &account).await <= account_next_seq(&pool, &account).await
+        );
+        let seqs: Vec<i64> =
+            sqlx::query_scalar("select seq from data_changes where account_id = $1 order by seq")
+                .bind(&account)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(seqs, vec![5, 6, 7], "the retained stream stays dense");
+
+        // Heads are authoritative and untouched: all 7 entities still exist, including the 4 whose
+        // only history row was just pruned.
+        let head_count: i64 =
+            sqlx::query_scalar("select count(*) from data_entity_heads where account_id = $1")
+                .bind(&account)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(head_count, 7);
+        let snapshot = store_snapshot(&pool, &account, None).await.unwrap();
+        assert_eq!(snapshot.cursor, 7);
+        assert_eq!(snapshot.min_cursor, 5);
+        let snapshotted: usize = snapshot.entities.values().map(Vec::len).sum();
+        assert_eq!(snapshotted, 7, "the snapshot stays complete");
+        assert_eq!(snapshot.entities["notes.documents"].len(), 4);
+        assert_eq!(snapshot.entities["notes.todos"].len(), 3);
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn retention_fallback_signal_and_contiguous_page_for_retained_clients(pool: PgPool) {
+        let account = seed_account(&pool).await;
+        let old: Vec<PushChange> = (0..5)
+            .map(|index| {
+                change(
+                    &uid(3200 + index),
+                    "notes.documents",
+                    &uid(4200 + index),
+                    ChangeOp::Upsert,
+                    0,
+                    index as u32 + 1,
+                )
+            })
+            .collect();
+        store_push(&pool, &account, &push("device-a", 1, old))
+            .await
+            .unwrap();
+        let recent: Vec<PushChange> = (0..5)
+            .map(|index| {
+                change(
+                    &uid(3300 + index),
+                    "notes.todos",
+                    &uid(4300 + index),
+                    ChangeOp::Upsert,
+                    0,
+                    index as u32 + 10,
+                )
+            })
+            .collect();
+        store_push(&pool, &account, &push("device-a", 2, recent))
+            .await
+            .unwrap();
+        backdate_changes(&pool, &account, 5, 40).await;
+        prune_history_once(&pool, 30).await.unwrap();
+        assert_eq!(account_min_cursor(&pool, &account).await, 6);
+
+        // Below the floor: the exact client condition `min_cursor > cursor + 1` holds, the page is
+        // empty, the cursor does not move, and no (non-contiguous) rows are leaked.
+        for cursor in [0i64, 4] {
+            let page = store_pull(&pool, &account, cursor, 100).await.unwrap();
+            assert!(page.changes.is_empty());
+            assert_eq!(page.cursor, cursor);
+            assert!(!page.has_more);
+            assert_eq!(page.min_cursor, 6);
+            assert!(
+                page.min_cursor > cursor + 1,
+                "cursor={cursor} must trigger the snapshot fallback"
+            );
+        }
+
+        // At the floor: a normal dense page starts at `floor + 1` and is not a fallback signal.
+        let page = store_pull(&pool, &account, 5, 3).await.unwrap();
+        assert_eq!(
+            page.changes
+                .iter()
+                .map(|change| change.seq)
+                .collect::<Vec<_>>(),
+            vec![6, 7, 8]
+        );
+        assert_eq!(page.cursor, 8);
+        assert!(page.has_more);
+        assert_eq!(page.min_cursor, 6);
+        assert!(
+            page.min_cursor <= 5 + 1,
+            "at or above the floor: no fallback"
+        );
+
+        let page = store_pull(&pool, &account, 8, 100).await.unwrap();
+        let seqs: Vec<i64> = page.changes.iter().map(|change| change.seq).collect();
+        assert_eq!(seqs, vec![9, 10]);
+        // Contiguity: every retained page is `previous + 1`.
+        let mut previous = 8;
+        for seq in seqs {
+            assert_eq!(seq, previous + 1);
+            previous = seq;
+        }
+
+        // Fully caught up: empty page, cursor unchanged, still no fallback.
+        let page = store_pull(&pool, &account, 10, 100).await.unwrap();
+        assert!(page.changes.is_empty());
+        assert_eq!(page.cursor, 10);
+        assert_eq!(page.min_cursor, 6);
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn retention_is_idempotent_and_min_cursor_only_advances(pool: PgPool) {
+        let account = seed_account(&pool).await;
+        let old: Vec<PushChange> = (0..6)
+            .map(|index| {
+                change(
+                    &uid(3400 + index),
+                    "notes.documents",
+                    &uid(4400 + index),
+                    ChangeOp::Upsert,
+                    0,
+                    index as u32 + 1,
+                )
+            })
+            .collect();
+        store_push(&pool, &account, &push("device-a", 1, old))
+            .await
+            .unwrap();
+        backdate_changes(&pool, &account, 6, 40).await;
+        prune_history_once(&pool, 30).await.unwrap();
+        // All rows are old, but the newest row is always retained.
+        assert_eq!(count_changes(&pool, &account).await, 1);
+        let first_min = account_min_cursor(&pool, &account).await;
+        assert_eq!(first_min, 6);
+        assert!(first_min <= account_next_seq(&pool, &account).await);
+
+        // Repeated runs are no-ops (idempotent, never regress the floor).
+        for _ in 0..3 {
+            let summary = prune_history_once(&pool, 30).await.unwrap();
+            assert_eq!(summary.changes_deleted, 0);
+            assert_eq!(summary.batches_deleted, 0);
+            assert_eq!(account_min_cursor(&pool, &account).await, first_min);
+        }
+
+        // New recent changes extend the stream; a later prune advances the floor monotonically.
+        let more: Vec<PushChange> = (0..2)
+            .map(|index| {
+                change(
+                    &uid(3500 + index),
+                    "notes.todos",
+                    &uid(4500 + index),
+                    ChangeOp::Upsert,
+                    0,
+                    index as u32 + 20,
+                )
+            })
+            .collect();
+        store_push(&pool, &account, &push("device-a", 2, more))
+            .await
+            .unwrap();
+        backdate_changes(&pool, &account, 7, 40).await;
+        prune_history_once(&pool, 30).await.unwrap();
+        let next_min = account_min_cursor(&pool, &account).await;
+        assert!(next_min > first_min, "the floor only advances");
+        assert_eq!(next_min, 8);
+        assert!(next_min <= account_next_seq(&pool, &account).await);
+        assert_eq!(count_changes(&pool, &account).await, 1);
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn retention_prunes_in_bounded_batches(pool: PgPool) {
+        let account = seed_account(&pool).await;
+        let old: Vec<PushChange> = (0..20)
+            .map(|index| {
+                change(
+                    &uid(3600 + index),
+                    "notes.documents",
+                    &uid(4600 + index),
+                    ChangeOp::Upsert,
+                    0,
+                    index as u32 + 1,
+                )
+            })
+            .collect();
+        store_push(&pool, &account, &push("device-a", 1, old))
+            .await
+            .unwrap();
+        backdate_changes(&pool, &account, 20, 40).await;
+
+        let budget = PruneBudget {
+            change_batch_rows: 3,
+            change_batches: 2,
+            outcome_batch_rows: 5,
+            outcome_batches: 2,
+        };
+        let cutoff = retention_cutoff();
+        let mut total = 0;
+        // 20 old rows, newest kept → 19 prunable rows; the tiny budget needs several rounds.
+        for round in 0..8 {
+            let outcome = prune_account(&pool, &account, cutoff, budget)
+                .await
+                .unwrap();
+            total += outcome.changes_deleted;
+            assert!(
+                outcome.changes_deleted <= 6,
+                "round {round} must stay within 2 batches × 3 rows"
+            );
+            if outcome.changes_deleted == 0 {
+                break;
+            }
+        }
+        assert_eq!(total, 19, "every prunable row is eventually removed");
+        assert_eq!(
+            count_changes(&pool, &account).await,
+            1,
+            "the newest row survives"
+        );
+        assert_eq!(account_min_cursor(&pool, &account).await, 20);
+        assert!(
+            account_min_cursor(&pool, &account).await <= account_next_seq(&pool, &account).await
+        );
+        // No late batch deletes anything.
+        let outcome = prune_account(&pool, &account, cutoff, budget)
+            .await
+            .unwrap();
+        assert_eq!(outcome.changes_deleted, 0);
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn retention_drops_expired_batch_outcomes_and_keeps_recent_replay(pool: PgPool) {
+        let account = seed_account(&pool).await;
+        let device = "device-a";
+        let first = push(
+            device,
+            1,
+            vec![
+                change(
+                    &uid(3700),
+                    "notes.documents",
+                    &uid(4700),
+                    ChangeOp::Upsert,
+                    0,
+                    1,
+                ),
+                change(
+                    &uid(3701),
+                    "notes.documents",
+                    &uid(4701),
+                    ChangeOp::Upsert,
+                    0,
+                    2,
+                ),
+            ],
+        );
+        store_push(&pool, &account, &first).await.unwrap();
+        let second = push(
+            device,
+            2,
+            vec![change(
+                &uid(3702),
+                "notes.todos",
+                &uid(4702),
+                ChangeOp::Upsert,
+                0,
+                3,
+            )],
+        );
+        store_push(&pool, &account, &second).await.unwrap();
+        // Only the old outcome expires: the change rows themselves stay inside the window.
+        backdate_batch(&pool, &account, device, 1, 40).await;
+        let summary = prune_history_once(&pool, 30).await.unwrap();
+        assert_eq!(summary.changes_deleted, 0);
+        assert_eq!(summary.batches_deleted, 1);
+        assert_eq!(count_changes(&pool, &account).await, 3);
+
+        // The expired replay is now indetectable → contract 409 gap (expected = last_seq + 1).
+        match store_push(&pool, &account, &first).await {
+            Err(DataError::DeviceSequenceGap { expected }) => assert_eq!(expected, 3),
+            other => panic!("expected a device_sequence_gap, got {other:?}"),
+        }
+        // The recent outcome still replays exactly (acked, duplicates, conflicts) and writes nothing.
+        let (replay, cursor) = store_push(&pool, &account, &second).await.unwrap();
+        assert_eq!(replay.acked, vec![uid(3702)]);
+        assert_eq!(cursor, 3);
+        assert_eq!(count_changes(&pool, &account).await, 3);
+    }
+
+    #[sqlx::test]
+    #[ignore = "requires Postgres (set DATABASE_URL)"]
+    async fn heads_return_every_head_including_tombstones_and_filter_by_dataset(pool: PgPool) {
+        let account = seed_account(&pool).await;
+        let other = seed_account(&pool).await;
+        let document = uid(4800);
+        let todo = uid(4801);
+        let wiki = uid(4802);
+        store_push(
+            &pool,
+            &account,
+            &push(
+                "device-a",
+                1,
+                vec![
+                    change(
+                        &uid(3800),
+                        "notes.documents",
+                        &document,
+                        ChangeOp::Upsert,
+                        0,
+                        1,
+                    ),
+                    change(&uid(3801), "notes.todos", &todo, ChangeOp::Upsert, 0, 2),
+                    change(&uid(3802), "notes.wikis", &wiki, ChangeOp::Upsert, 0, 3),
+                ],
+            ),
+        )
+        .await
+        .unwrap();
+        // Delete one entity, then forget another: both heads are delete tombstones.
+        store_push(
+            &pool,
+            &account,
+            &push(
+                "device-a",
+                2,
+                vec![change(
+                    &uid(3803),
+                    "notes.todos",
+                    &todo,
+                    ChangeOp::Delete,
+                    2,
+                    4,
+                )],
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(store_forget(&pool, &account, "notes.wikis", &wiki)
+            .await
+            .unwrap());
+
+        let heads = store_heads(&pool, &account, None).await.unwrap();
+        assert_eq!(
+            heads.len(),
+            3,
+            "every head is returned, tombstones included"
+        );
+        let by_entity: HashMap<&str, &RemoteChange> = heads
+            .iter()
+            .map(|head| (head.entity_id.as_str(), head))
+            .collect();
+        assert_eq!(by_entity[document.as_str()].op, ChangeOp::Upsert);
+        assert_eq!(by_entity[todo.as_str()].op, ChangeOp::Delete);
+        assert_eq!(by_entity[todo.as_str()].seq, 4);
+        assert_eq!(by_entity[wiki.as_str()].op, ChangeOp::Delete);
+        assert_eq!(by_entity[wiki.as_str()].seq, 5);
+        // Ordered by dataset then entity id (a stable reconciler input).
+        let datasets: Vec<&str> = heads.iter().map(|head| head.dataset.as_str()).collect();
+        assert_eq!(
+            datasets,
+            vec!["notes.documents", "notes.todos", "notes.wikis"]
+        );
+
+        // Dataset filter + account isolation.
+        let filtered = store_heads(&pool, &account, Some(&["notes.todos".to_string()]))
+            .await
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].entity_id, todo);
+        assert!(store_heads(&pool, &other, None).await.unwrap().is_empty());
+
+        // Wire shape: `{ "heads": [ <RemoteChange>... ] }`.
+        let body = serde_json::to_value(HeadsResponse { heads }).unwrap();
+        let list = body["heads"].as_array().expect("heads array");
+        assert_eq!(list.len(), 3);
+        for item in list {
+            for field in [
+                "seq",
+                "dataset",
+                "entity_id",
+                "op",
+                "hlc",
+                "payload",
+                "payload_hash",
+            ] {
+                assert!(item.get(field).is_some(), "missing field {field}");
+            }
+        }
     }
 }

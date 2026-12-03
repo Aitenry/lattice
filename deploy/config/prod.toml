@@ -119,6 +119,14 @@ msg_per_s = 100
 bytes_per_s = 26214400
 topics_per_user = 100
 
+[data]
+# Account-scoped data-platform change-history retention (client RFC §5). The daily `data-prune`
+# maintenance job keeps `data_changes`/`data_batches` bounded: it prunes the old contiguous prefix
+# of each account's dense change stream (advancing that account's `min_cursor` floor — clients below
+# it rebuild from /v1/data/snapshot) and drops expired stored batch outcomes. Entity heads are never
+# pruned, so snapshots stay complete. Override with LATTICE__DATA__RETENTION_DAYS.
+retention_days = 30        # days; 0 = keep forever (unbounded growth)
+
 [admin]
 # First-boot administrator only. The production database is seeded from the development
 # instance right after the first start, so this account is replaced by the migrated

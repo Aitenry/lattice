@@ -1853,10 +1853,14 @@ components:
         min_cursor:
           type: integer
           format: int64
-          description: Oldest retained `seq` for this account (`0` when it has no changes yet).
+          description: |-
+            Oldest retained `seq` for this account (`0` when it has no changes yet). Retention prunes
+            a contiguous prefix of the stream; when `min_cursor > cursor + 1` the cursor is behind
+            the retained history and `changes` is empty (the client rebuilds from
+            `GET /v1/data/snapshot`). Monotonic, never above the account's current `seq`.
     DataSnapshot:
       type: object
-      required: [entities, cursor]
+      required: [entities, cursor, min_cursor]
       description: Live current state; deletions (and forgotten entities) are omitted because a snapshot has no history.
       properties:
         entities:
@@ -1868,7 +1872,25 @@ components:
         cursor:
           type: integer
           format: int64
-          description: Current account `seq` the snapshot is consistent with.
+          description: Current account `seq` the snapshot is consistent with (resume pulling at `cursor + 1`).
+        min_cursor:
+          type: integer
+          format: int64
+          description: |-
+            Retention floor at the same point in time (`0` when nothing was ever pruned). Informational:
+            the snapshot itself is complete because entity heads are never pruned.
+    DataHeads:
+      type: object
+      required: [heads]
+      description: |-
+        Every entity head for reconciliation (client RFC §5.3). Unlike `DataSnapshot` this includes
+        `op: delete` tombstones, so an incremental reconciler can converge without replacing a whole
+        dataset. Ordered by `dataset` then `entity_id`.
+      properties:
+        heads:
+          type: array
+          description: 'All heads (`op: upsert` and `op: delete`), flat and ordered by dataset then entity id.'
+          items: { $ref: '#/components/schemas/DataRemoteChange' }
     KeyRecord:
       type: object
       required: [record]
@@ -5097,8 +5119,17 @@ paths:
         Returns changes with `seq > cursor`, ordered by `seq` and **dense** (the client verifies the
         page starts at `cursor + 1` and is contiguous). The stream is global per account: dataset
         scope is a client-side concern. `cursor` is the last returned `seq` (or the input cursor for
-        an empty page); `min_cursor` is the oldest retained `seq` (`0` when there is no history; a
-        client below it must rebuild from `/v1/data/snapshot`).
+        an empty page).
+
+        **Retention (`min_cursor`).** The server prunes a contiguous prefix of each account's change
+        stream once it is older than `[data] retention_days` (default 30 days). `min_cursor` is the
+        oldest retained `seq` (`0` when the account has no changes). When `cursor + 1 < min_cursor`
+        the cursor is behind the retained history: the response carries that `min_cursor` with an
+        **empty** `changes` array, `has_more: false` and the input `cursor` unchanged, and the client
+        must rebuild from `GET /v1/data/snapshot` (the delta alone would contain a hole). A client at
+        or above the floor (`min_cursor <= cursor + 1`) keeps pulling contiguous pages normally.
+        The floor is monotonic and never above the account's current `seq`; entity heads are never
+        pruned, so the snapshot is always complete.
       parameters:
         - name: cursor
           in: query
@@ -5128,7 +5159,11 @@ paths:
       description: |-
         Returns the account's current entity heads with `op = upsert` only: deleted entities and
         entities removed with `DELETE /v1/data/entities/...` are omitted. `cursor` is the current
-        account `seq` the snapshot is consistent with.
+        account `seq` the snapshot is consistent with (the client resumes pulling at `cursor + 1`).
+        `min_cursor` is the retention floor at the same point in time (`0` when the account has no
+        changes); it is informational here because the snapshot itself is complete: entity heads are
+        never pruned, and a client rebuilding from it replaces each dataset, so omissions apply as
+        deletes.
       parameters:
         - name: datasets
           in: query
@@ -5144,6 +5179,38 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
       x-doc-ref: 'client RFC §5.2'
+
+  /v1/data/heads:
+    get:
+      tags: [data]
+      operationId: dataHeads
+      summary: Every entity head (including delete tombstones) for reconciliation
+      description: |-
+        Returns the account's **every** entity head as a flat `{ "heads": [ <RemoteChange>... ] }`
+        list, ordered by `dataset` then `entity_id`. Items have exactly the snapshot/pull item shape
+        (`seq`, `dataset`, `entity_id`, `op`, `hlc`, `payload`, `payload_hash`), so a reconciler can
+        compare `seq`/`payload_hash` per entity and repair differences without pulling the whole
+        stream. Unlike the snapshot this includes `op: delete` tombstones (forgotten entities' heads
+        are tombstones too): a snapshot conveys deletes only implicitly by replacing a dataset,
+        while an incremental reconciliation needs the explicit tombstones.
+        `?datasets=a,b` restricts the result to those datasets (omitted/empty = all datasets;
+        unknown ids → `400`). No history/pruning interaction: heads live in `data_entity_heads`,
+        which retention never prunes.
+      parameters:
+        - name: datasets
+          in: query
+          required: false
+          description: Comma-separated dataset ids; omitted/empty means all datasets. Unknown ids → `400`.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Every head for the requested datasets (upserts and delete tombstones).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataHeads' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+      x-doc-ref: 'client RFC §5.3'
 
   /v1/data/key-record:
     get:
@@ -5382,8 +5449,8 @@ x-openapi-provenance:
     missing/extra between the Doc ⑤ route list and this file. The historical §13 count table (v0.6 basis) has a known gap against the actual §1–§12
     list; the diff script emits count differences as WARN instead of failing.
   coverage:
-    http_operations: 114
-    http_paths: 97
+    http_operations: 115
+    http_paths: 98
     domains:
       probes: 2
       auth: 3
@@ -5395,6 +5462,6 @@ x-openapi-provenance:
       admin: 46
       media: 5
       hub: 17
-      data: 10
+      data: 11
       ws: 1
     non_http: ['WS 13 commands (x-ws)', 'MQTT topic mapping (x-mqtt-gateway)', 'internal gRPC 6 methods (x-grpc-services)']

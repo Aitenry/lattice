@@ -75,6 +75,14 @@ msg_per_s = 100                          # §17.13 user quota
 bytes_per_s = 26214400
 topics_per_user = 100
 
+[data]
+# Account-scoped data-platform change-history retention (client RFC §5). The daily `data-prune`
+# maintenance job deletes a contiguous prefix of each account's dense change stream older than the
+# window, advances that account's `min_cursor` floor (a client below it rebuilds from
+# /v1/data/snapshot) and drops expired stored batch outcomes. Entity heads are never pruned, so
+# snapshots stay complete.
+retention_days = 30                      # days; 0 = keep forever (unbounded growth)
+
 [admin]
 bootstrap_username = "admin"             # ⑤ §8.2 "first administrator": create the account this way on an empty database
 bootstrap_password = "lattice_dev_admin_pw"  # dev only; inject via Secret in production and rotate immediately after the first start

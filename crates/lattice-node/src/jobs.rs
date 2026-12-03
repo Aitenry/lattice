@@ -19,7 +19,7 @@ pub struct JobSpec {
     pub ttl_ms: u64,
 }
 
-pub const JOBS: [JobSpec; 11] = [
+pub const JOBS: [JobSpec; 12] = [
     JobSpec { name: "chunk-clean", task: lattice_core::keys::tasks::CHUNK_CLEAN, interval: Duration::from_secs(300), ttl_ms: 60_000 },
     JobSpec { name: "pending-clean", task: lattice_core::keys::tasks::PENDING_CLEAN, interval: Duration::from_secs(60), ttl_ms: 30_000 },
     JobSpec { name: "dedup-clean", task: lattice_core::keys::tasks::DEDUP_CLEAN, interval: Duration::from_secs(3600), ttl_ms: 120_000 },
@@ -29,6 +29,9 @@ pub const JOBS: [JobSpec; 11] = [
     JobSpec { name: "reconcile-seq", task: lattice_core::keys::tasks::RECONCILE_SEQ, interval: Duration::from_secs(3600), ttl_ms: 120_000 },
     JobSpec { name: "snapshot", task: lattice_core::keys::tasks::SNAPSHOT, interval: Duration::from_secs(60), ttl_ms: 30_000 },
     JobSpec { name: "partition-maint", task: lattice_core::keys::tasks::PARTITION_MAINT, interval: Duration::from_secs(86400), ttl_ms: 600_000 },
+    // Data platform: prune change history / stored batch outcomes past `[data] retention_days`
+    // (client RFC §5). Daily; the first loop iteration also acts as the startup catch-up.
+    JobSpec { name: "data-prune", task: lattice_core::keys::tasks::DATA_PRUNE, interval: Duration::from_secs(86400), ttl_ms: 600_000 },
     // Plugin hub: clean up drafts whose package body was not uploaded within 30 minutes (⑤ §12.3 / ⑥ §2.6)
     JobSpec { name: "hub-draft-clean", task: lattice_core::keys::tasks::HUB_DRAFT_CLEAN, interval: Duration::from_secs(300), ttl_ms: 60_000 },
     // Plugin hub: reclaim objects of withdrawn versions after 30 days (⑥ §2.6)
@@ -1878,6 +1881,37 @@ async fn run(st: &Arc<AppState>, name: &str) -> crate::error::Result<()> {
             let ensured = pg::maintain_partitions(&st.db).await?;
             tracing::info!(ensured, "partition maintenance done");
         }
+        // Data-platform change-history retention (client RFC §5): prune the old prefix of every
+        // account's dense change stream, advance the `min_cursor` floor and drop expired stored
+        // batch outcomes. Bounded per account; a per-account failure is logged and skipped inside
+        // `prune_history_once`, so retention can never fail the process.
+        "data-prune" => {
+            let retention_days = st.cfg.data.effective_retention_days();
+            match crate::data::prune_history_once(&st.db, retention_days).await {
+                Ok(summary) if summary.changes_deleted == 0 && summary.batches_deleted == 0 => {
+                    tracing::debug!(
+                        retention_days,
+                        accounts = summary.accounts_scanned,
+                        "data history retention: nothing to prune"
+                    );
+                }
+                Ok(summary) => {
+                    tracing::info!(
+                        retention_days,
+                        accounts = summary.accounts_scanned,
+                        accounts_pruned = summary.accounts_pruned,
+                        changes_deleted = summary.changes_deleted,
+                        batches_deleted = summary.batches_deleted,
+                        min_cursors_advanced = summary.min_cursors_advanced,
+                        "data history retention pruned"
+                    );
+                }
+                // Retention must never fail the process; the next daily round retries.
+                Err(error) => {
+                    tracing::warn!(error = ?error, "data history retention round failed; retrying next cycle");
+                }
+            }
+        }
         // Plugin hub: pending drafts past the deadline become removed (the object does not exist yet, so no object delete is needed)
         "hub-draft-clean" => {
             let n = pg::hub_expire_drafts(&st.db, 500).await?;
@@ -1965,11 +1999,26 @@ mod tests {
             "reconcile-seq",
             "snapshot",
             "partition-maint",
+            "data-prune",
             "hub-draft-clean",
             "hub-object-gc",
         ] {
             assert!(names.contains(&task), "missing {task}");
         }
+    }
+
+    #[test]
+    fn data_prune_job_is_daily_and_uses_the_documented_lock() {
+        // Daily cadence (mirrors `partition-maint`); the generic loop's first iteration is also the
+        // startup catch-up run. Lock TTL is bounded so a SIGKILL cannot hold it forever.
+        let spec = JOBS
+            .iter()
+            .find(|job| job.name == "data-prune")
+            .expect("data-prune job is registered");
+        assert_eq!(spec.task, lattice_core::keys::tasks::DATA_PRUNE);
+        assert_eq!(spec.task, "data-prune");
+        assert_eq!(spec.interval, Duration::from_secs(86_400));
+        assert!(spec.ttl_ms >= 60_000 && spec.ttl_ms <= 3_600_000);
     }
 
     #[test]
