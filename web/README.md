@@ -145,6 +145,12 @@ These rules keep the console consistent and readable. They are reviewed as part 
 
 **No payload display.** In zero-knowledge mode the server has no plaintext. The message search page shows metadata and delivery state only. The inspectable-mode content endpoint is intentionally not integrated into this console, to avoid casual content access. The data-platform pages follow the same rule: `/v1/admin/data` returns aggregate ciphertext sizes, entity counts, device cursors and timestamps, never payloads, and there is deliberately **no plugin-data browser** (install/version/review metadata is shown; synced plugin JSON is not).
 
+**Device sync vs. the admin read model.** Two distinct contracts feed this console, and they must not be confused:
+
+- `/v1/data/*` is the **device-facing** API spoken by the desktop client: `/v1/data/capabilities`, `POST /v1/data/changes:push`, `GET /v1/data/changes`, `GET /v1/data/snapshot`, `DELETE /v1/data/entities/{dataset}/{entity_id}`, `GET|PUT /v1/data/key-record` (the vault key-escrow record) and `GET|PUT|DELETE /v1/data/backups` (metadata-only backup catalog registration). It is authenticated per account and stores opaque ciphertext plus routing metadata; the node never decrypts it.
+- `/v1/admin/data/*` is the **operator read model** the console consumes (`admin`/`ops` only, read-only, paged): `overview`, `accounts`, `accounts/{id}`, `datasets`, `forgotten`, `backups`. It aggregates the same account tables into counts, ciphertext byte sizes, device cursors, timestamps and the registered backup manifest summaries.
+- Backup rows in `/data/backups` are written by **devices**, not by the console: a device registers a manifest summary when it creates a backup and unregisters it when it deletes one through the catalog. The console has no way to create, download or delete a backup, and it never sees backup content, file names or hashes. Because local retention can delete a backup without unregistering it, and the server has no expiry for catalog rows, a row can outlive the backup it describes.
+
 **Plugin publication and download.** Publishing is two steps: submit metadata, then upload the package bytes to the returned path with a client-computed SHA-256. A version is not visible until both steps succeed. Downloads require an `Authorization` header and end in a presigned object-storage redirect; the console fetches the final bytes as a blob, verifies SHA-256 in the browser, and saves the file. Object storage must allow the console origin through CORS for this flow to work across origins.
 
 ## Permissions
@@ -154,7 +160,7 @@ The UI hides actions a role cannot perform. The server re-checks every request a
 | Capability | user | ops | admin |
 | --- | --- | --- | --- |
 | Read own account, devices, conversations, messages, and topics | yes | yes | yes |
-| Read the data-platform footprint (accounts, datasets, ciphertext sizes, device cursors, forgotten records) | no | yes | yes |
+| Read the data-platform footprint (accounts, datasets, ciphertext sizes, device cursors, forgotten records, registered backup catalogs) | no | yes | yes |
 | Read other accounts' data (users, devices, conversations, messages, audit, queue, recordings) | no | yes | yes |
 | Operate (suspend, revoke any device, drain, replay, purge queue) | no (own device revoke only) | yes | yes |
 | Mutate (create account, change role, quota, purge, plugins, formats, config, key rotation) | no | no | yes |
@@ -166,10 +172,16 @@ Media recordings remain ops/admin-only: the recording index has no participant a
 
 ## Verification
 
-`npm run verify` performs the TypeScript check and the production build. For UI changes, also verify the following manually against a running dev stack:
+`npm run verify` performs the TypeScript check and the production build. On 2026-12-03 a CDP smoke
+run of the data-platform console against the `lattice-dev` stack with seeded backup manifests passed
+**47/47 checks** (`.tooling/console-backup-catalog-e2e.mjs`, gitignored local tooling): admin zh-CN
+login, `/data` totals and top-account backup columns, the `/data/backups` summary/table/detail
+drawer/per-dataset breakdown/search/empty states, `/data/accounts` backup columns, the account-detail
+backup block and its deep link, and no console errors or page-level horizontal scrolling. For UI
+changes, also verify the following manually against a running dev stack:
 
 1. Sign in as each role and confirm the visible menu matches the permissions table (admin/ops: all seven groups; user: Plugins, Messaging and Users & devices only).
-2. Open the data platform (`/data`, `/data/accounts`, one account detail, `/data/datasets`, `/data/forgotten`, `/data/backups`) with a seeded account and confirm the ciphertext counts render, every page has loading/error/empty states, and no content view is reachable; `/data/backups` lists the registered manifest summaries and keeps its honest empty state when nothing has been registered.
+2. Open the data platform (`/data`, `/data/accounts`, one account detail, `/data/datasets`, `/data/forgotten`, `/data/backups`) with a seeded account and confirm the ciphertext counts render, every page has loading/error/empty states, and no content view is reachable; `/data/backups` lists the registered manifest summaries (seeded through `PUT /v1/data/backups`) with the per-dataset drawer and keeps its honest empty state when nothing has been registered.
 3. Open the dashboard (`/overview`) and confirm online, node, and dependency blocks update over SSE without a page reload.
 4. Load every list page at 1440×900 and 1280×800 and confirm no horizontal scrolling and no clipped columns.
 5. Toggle light and dark themes and confirm every surface and status colour remains readable.
@@ -178,7 +190,7 @@ Media recordings remain ops/admin-only: the recording index has no participant a
 
 ## Current scope
 
-- The data platform area is read-only: it reports ciphertext footprints, entity/dataset counts, sync cursors and backup catalog manifests. Backups are created and stored on the device; the platform registers metadata only (dataset summary, entity count, bytes, device, time), so the console can list and size backups but never read or download their content.
+- The data platform area is read-only: it reports ciphertext footprints, entity/dataset counts, sync cursors, forgotten markers and backup catalog manifests. Backups are created and stored on the device; the platform registers metadata only (dataset summary, entity count, bytes, device, time), so the console can list and size backups but never read or download their content. Catalog rows are written by devices through `/v1/data/backups`, so they are as fresh as the devices' registration/unregistration (local retention can leave stale rows; the server has no expiry).
 - Plugin data snapshots are not browsable from the console: the plugin hub shows install, version and review metadata only.
 - Message content is not shown; only metadata and delivery state are available in zero-knowledge mode.
 - Media recordings support metadata, manifest, and full-segment download. There is no in-browser playback or MP4/OGG packaging because the server stores raw segments without transcoding.

@@ -41,8 +41,10 @@ Three cooperating pieces live in this repository:
 - **Platform node** — `crates/lattice-node`, a stateless Rust service that owns protocol ingress,
   the message pipeline, routing, storage, the media plane, the admin API, and observability. The
   same crate also builds `lattice-transfer`, a separate stateless process for the download plane.
-- **Operations console** — `web/`, a React + TypeScript + Ant Design single-page app for users,
-  devices, conversations, queues, media, audit, plugins, formats, configuration, and keys.
+- **Operations console** — `web/`, a React + TypeScript + Ant Design single-page app. The data
+  platform is its first-class area (account/dataset ciphertext footprint, sync cursors, forgotten
+  entities, registered backups); the rest covers users, devices, conversations, queues, media,
+  audit, plugins, formats, configuration and keys.
 - **Delivery assets** — OpenAPI 3.1 and protobuf contracts, Docker Compose stacks (development,
   single-host production, HA drill), a Helm chart, production component templates, observability
   assets, and the E2E/drill scripts that verify all of it.
@@ -111,6 +113,22 @@ not implemented here.
 - SHA-256 verified packages, per-version source archives, cross-device install records, and
   optimistic `data_rev` conflict detection (`409`, never silently overwritten).
 
+### Data platform
+
+- An account-scoped, zero-knowledge sync API at `/v1/data` (10 operations): capability negotiation,
+  device-ordered push with persisted batch outcomes and device-epoch restart inference, a dense
+  per-account pull stream, snapshots, per-entity purge, plus two account services that carry no
+  entity payloads — the vault key-escrow record (`/v1/data/key-record`) and the metadata-only backup
+  catalog (`/v1/data/backups`).
+- `payload`/`payload_hash` are opaque: the node stores and returns the desktop client's end-to-end
+  ciphertext and never decodes, parses, compares or logs it. A purge appends an empty-payload
+  tombstone, keeps `seq` dense, and a permanent forget marker blocks resurrection.
+- An operator read plane at `/v1/admin/data/*` (6 operations, `admin`/`ops` only) aggregates the same
+  tables: platform totals, per-account footprint and dataset breakdown, device cursors, forgotten
+  markers and registered backup rows. It exposes counts, ciphertext sizes and timestamps only.
+- A time-partition maintainer re-derives the `audit_log` (weekly) and `metric_snapshot` (daily)
+  windows at startup and daily, so a long-running deployment never loses its hot partitions.
+
 ### Download transfer plane
 
 - Every download endpoint answers `302 /t/{token}` — a short-lived HMAC capability bound to one
@@ -148,8 +166,16 @@ not implemented here.
 
 ### Console
 
-- Screens for overview, users, devices, conversations, messages, queues and DLQ, topics, recordings,
-  audit, plugin catalog and review, server plugins, formats, dynamic configuration, keys, and nodes.
+- A **three-level navigation (group → subgroup → page)** led by the **data platform**: data overview
+  (platform totals, dataset table, top accounts, backup counts/bytes), account data with per-account
+  detail (dataset breakdown, device cursors, escrowed key-record presence, newest registered
+  backups), datasets, devices and cursors, forgotten records, and a backup directory built from the
+  device-registered manifests (per-dataset breakdown drawer, account/device/time/size columns).
+- The remaining groups cover plugins (repository + review), messaging, users and devices, operations,
+  platform settings and compliance. Plugin **data** snapshots are not browsable anywhere; the plugin
+  pages keep install/version/review metadata only.
+- A regular `user` lands on the plugin repository (`/hub`); operators/admins land on the data
+  overview (`/data`), and the `/v1/admin/data/*` read plane is gated to `admin`/`ops` server-side.
 - Single-flight JWT refresh, SSE with exponential backoff, role-aware navigation, English source plus
   a Simplified Chinese overlay, and light/dark themes.
 
@@ -253,8 +279,8 @@ degradation matrix rather than assuming it.
 │   ├── lattice-core/            Shared types: Envelope, frames, IDs, keys, protocol constants (no I/O)
 │   ├── lattice-plugins/         Manifest, registry, sidecar client, conversion, signatures, WASM host
 │   └── lattice-node/            Platform node runtime + the `lattice-transfer` binary
-│       ├── migrations/          12 embedded SQL migrations, applied at startup under a lock
-│       └── src/                 transport, pipeline, routing, store, auth, admin, hub, transfer, live, jobs
+│       ├── migrations/          15 embedded SQL migrations, applied at startup under a lock
+│       └── src/                 transport, pipeline, routing, store, auth, admin, hub, data, transfer, live, jobs
 ├── web/                         Operations console (React 18, TypeScript, Ant Design, Vite)
 ├── deploy/
 │   ├── compose/                 dev.yaml, prod.yaml (single host), ha-dev.yaml (drills)
@@ -485,7 +511,7 @@ require validation in the target environment.
 
 | Artifact | Scope |
 | --- | --- |
-| [`openapi/lattice.openapi.yaml`](openapi/lattice.openapi.yaml) | 97 HTTP operations across 82 paths, plus `x-ws` (13 commands), `x-mqtt-gateway`, `x-grpc-services`, and provenance extensions |
+| [`openapi/lattice.openapi.yaml`](openapi/lattice.openapi.yaml) | 114 HTTP operations across 97 paths, plus `x-ws` (13 commands), `x-mqtt-gateway`, `x-grpc-services`, and provenance extensions. Includes the device-facing `[data]` API (`/v1/data`, 10 operations) and the operator data read model (`/v1/admin/data`, 6 operations) |
 | [`proto/lattice.proto`](proto/lattice.proto) | Internal `NodeInternal` and `PluginSidecar` gRPC services |
 | [`openapi/README.md`](openapi/README.md) | Coverage table, conventions, and validation notes |
 | [`crates/README.md`](crates/README.md) | Crate layout, node modules, run and test notes |
@@ -546,6 +572,10 @@ Known boundaries, stated so they are not mistaken for missing documentation:
   supported; it is not a general-purpose broker.
 - The **production templates** are reviewed starting points; multi-host validation remains an
   operator responsibility.
+- The **data platform is account-scoped and metadata-light**: `/v1/data` stores the desktop client's
+  opaque ciphertext, while the backup catalog registers only manifest summaries (datasets, counts,
+  sizes, device, time) — backup content never leaves the device. There is no server-side retention
+  or expiry for the change stream or the backup catalog yet, so both grow with use.
 - `lattice_backpressure_dropped_total` only appears in `/v1/admin/metrics` after the first real drop.
 
 ---
