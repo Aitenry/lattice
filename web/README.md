@@ -59,7 +59,7 @@ web/
 │   │   └── rbac.ts            Capability matrix, role labels, role colours
 │   ├── components/            Shared drawers, dialogs, tags, avatars, JSON viewer, help tips
 │   ├── i18n/                  English source strings and the Simplified Chinese overlay
-│   ├── layout/AppLayout.tsx   Three-level navigation (group → subgroup → page), top bar, language and theme switches, account menu
+│   ├── layout/AppLayout.tsx   Two-level navigation (area → page), top bar, language and theme switches, account menu
 │   ├── lib/                   SSE client, formatting, labels, CSV export, ULID helper
 │   └── pages/                 Login and the console pages (data platform + admin plane)
 └── README.md
@@ -67,37 +67,37 @@ web/
 
 ## Pages
 
-The console is **three levels deep everywhere: group → subgroup → page**. The landing page is the data overview (`/` and `/login` redirect there for operators/admins; a regular account lands on the plugin repository). The old live dashboard moved to `/overview`.
+The console is **two levels: area → page**, and every area lists its pages as one flat list (the order carries the grouping: overview first, then details, then actions). The landing page is the data overview (`/` and `/login` redirect there for operators/admins; a regular account lands on the plugin repository). The live dashboard is `/overview`.
 
-| Group / subgroup | Page | Route | Access | Purpose |
+| Area | Page | Route | Access | Purpose |
 | --- | --- | --- | --- | --- |
-| Data platform / Storage | Data overview | `/data` | admin, ops | Platform totals (accounts, entities, ciphertext bytes, devices, changes, backups, backup bytes), dataset table, top accounts with backup counts; refresh + error/empty states |
-| Data platform / Storage | Account data | `/data/accounts` | admin, ops | Searchable, server-paged account footprint list (including backup count and backup bytes); row click opens the account detail |
-| Data platform / Storage | Account detail | `/data/accounts/:id` | admin, ops | Dataset breakdown, device cursors, escrowed key-record status, totals, and the newest registered backups |
-| Data platform / Storage | Datasets | `/data/datasets` | admin, ops | Every dataset with its accounts, entities, ciphertext bytes and last activity |
-| Data platform / Sync | Devices & cursors | `/data/devices` | admin, ops | Per-account device counts; per-device `device_seq`/cursor rows live in the account detail (the contract has no global device list) |
-| Data platform / Sync | Forgotten records | `/data/forgotten` | admin, ops | Paged tombstones: dataset, opaque entity ID, account, time |
-| Data platform / Backups | Backup directory | `/data/backups` | admin, ops | Searchable, server-paged catalog of registered backup manifests (account, device, creation time, format, dataset summary, entity count, size, label) with a per-dataset detail drawer; manifest metadata only, never backup content |
-| Operations / Services | Dashboard | `/overview` | admin, ops | Live online counts, node health, dependency health over SSE, with REST polling only as a fallback |
-| Plugins / Repository | Plugin repository | `/hub` | admin, ops, user | Browse, publish, download, install, and manage desktop plugins |
-| Plugins / Repository | Plugin review | `/hub-review` | admin | Approve or reject submitted plugin versions |
-| Plugins / Runtime | Server plugins | `/plugins` | admin | Format-plugin registry and WASM runtime status |
-| Plugins / Runtime | File formats | `/formats` | admin, ops | Registered format handlers and their capabilities |
-| Messaging / Conversations | Conversation list | `/conversations` | admin, ops, user | Conversation list and members; message counts |
-| Messaging / Content | Message search | `/messages` | admin, ops, user | Message metadata and per-device delivery state; no payload content |
-| Messaging / Content | Broadcast topics | `/topics` | admin, ops, user | Topic subscriptions and retained history |
-| Users & devices / Accounts | Users | `/users` | admin, ops | Search accounts; create accounts; edit profile; reset password; change role; set quota; suspend, resume, or purge |
-| Users & devices / Devices | Login devices | `/devices` | admin, ops, user | Registered devices and fingerprints; revoke a device |
-| Operations / Services | Server nodes | `/nodes` | admin, ops | Node table with health, heartbeat, and drain controls |
-| Operations / Services | Offline queue | `/queue` | admin, ops | Pending depth per user or device; purge with a cutoff |
-| Operations / Services | Delivery failures | `/dlq` | admin, ops | Dead-letter entries and replay |
-| Operations / Media | Media recordings | `/recordings` | admin, ops | Recording index, metadata, manifest, and segment download |
-| Compliance / Audit | Audit log | `/audit` | admin, ops | Administrative and security events |
-| Platform settings / Configuration | Dynamic config | `/config` | admin | Runtime limits, feature switches, and rollout percentages |
-| Platform settings / Security | Key management | `/keys` | admin | Current signing key, overlap window, rotation |
+| Data platform | Data overview | `/data` | admin, ops | Platform totals (accounts, entities, ciphertext bytes, devices, changes, backups, backup bytes), dataset table, top accounts with backup counts; refresh + error/empty states |
+| Data platform | Account data | `/data/accounts` | admin, ops | Searchable, server-paged account footprint list (including backup count and backup bytes); row click opens the account detail |
+| Data platform | Account detail | `/data/accounts/:id` | admin, ops | Not a menu entry: dataset breakdown, device cursors, escrowed key-record status, totals, and the newest registered backups |
+| Data platform | Datasets | `/data/datasets` | admin, ops | Every dataset with its accounts, entities, ciphertext bytes and last activity |
+| Data platform | Device cursors | `/data/devices` | admin, ops | Per-account device counts; per-device `device_seq`/cursor rows live in the account detail (the contract has no global device list) |
+| Data platform | Backup directory | `/data/backups` | admin, ops | Searchable, server-paged catalog of registered backup manifests (account, device, creation time, format, dataset summary, entity count, size, label) with a per-dataset detail drawer; manifest metadata only, never backup content |
+| Data platform | Forgotten records | `/data/forgotten` | admin, ops | Paged tombstones: dataset, opaque entity ID, account, time |
+| Messaging & delivery | Conversations | `/conversations` | admin, ops, user | Conversation list and members; message counts |
+| Messaging & delivery | Message search | `/messages` | admin, ops, user | Message metadata and per-device delivery state; no payload content |
+| Messaging & delivery | Broadcast topics | `/topics` | admin, ops, user | Topic subscriptions and retained history |
+| Messaging & delivery | Offline queue | `/queue` | admin, ops | Pending depth per user or device; purge with a cutoff |
+| Messaging & delivery | Delivery failures | `/dlq` | admin, ops | Dead-letter entries and replay |
+| Users & devices | Users | `/users` | admin, ops | Search accounts; create accounts; edit profile; reset password; change role; set quota; suspend, resume, or purge |
+| Users & devices | Login devices | `/devices` | admin, ops, user | Registered devices and fingerprints; revoke a device |
+| Plugins & formats | Plugin repository | `/hub` | admin, ops, user | Browse, publish, download, install, and manage desktop plugins |
+| Plugins & formats | Plugin review | `/hub-review` | admin | Approve or reject submitted plugin versions |
+| Plugins & formats | Server plugins | `/plugins` | admin | Format-plugin registry and WASM runtime status |
+| Plugins & formats | File formats | `/formats` | admin, ops | Registered format handlers and their capabilities |
+| Operations | Live dashboard | `/overview` | admin, ops | Live online counts, node health, dependency health over SSE, with REST polling only as a fallback |
+| Operations | Server nodes | `/nodes` | admin, ops | Node table with health, heartbeat, and drain controls |
+| Operations | Media recordings | `/recordings` | admin, ops | Recording index, metadata, manifest, and segment download |
+| Operations | Audit log | `/audit` | admin, ops | Administrative and security events |
+| Platform settings | Dynamic config | `/config` | admin | Runtime limits, feature switches, and rollout percentages |
+| Platform settings | Key management | `/keys` | admin | Current signing key, overlap window, rotation |
 | — | Login | `/login` | public | Credential and device-fingerprint sign-in |
 
-The sidebar renders one group at a time (nested accordion: one group and one subgroup open), and the header breadcrumb is `group / subgroup / page`. Plugin data snapshots are **not browsable in the console**: there is no page, route, or link that shows an account's synced plugin JSON.
+The sidebar renders one area at a time (accordion: opening an area closes the previous one), and the header breadcrumb is `area / page`. An area with a single page reachable by the current role is promoted to a top-level link; today this only affects the `user` role (login devices and the plugin repository appear as direct links). Plugin data snapshots are **not browsable in the console**: there is no page, route, or link that shows an account's synced plugin JSON.
 
 ## Visual and copy conventions
 
@@ -105,7 +105,7 @@ These rules keep the console consistent and readable. They are reviewed as part 
 
 **Colours come from one source.** Primary, sidebar, background, card, border, and status colours live in `theme.ts`. Pages use antd tokens or the CSS variables injected by `ThemeProvider`; components never hard-code hex values. Status colours are semantic: green healthy, red failed, orange warning, blue processing.
 
-**One navigation grid.** Every sidebar row is the same 36px line with a 16px icon and a 14px label: level 1 (a product area) sits on the rail gutter (icon at 20px, label at 46px), level 2 (a subgroup) steps in one column (icon at 34px, label at 60px), and level 3 (the destination pages) steps in one more (icon at 48px, label at 74px). Every step is the same 14px, so depth never adds a second, larger indent. Row height, icon size, type size and the three indents are `--nav-*` variables on `.sider-menu` in `styles.css`; change them there, not per rule. Labels are short noun phrases (`Storage`, `Device cursors`, `Server nodes`, …) so the column reads as one block.
+**One navigation grid.** Every sidebar row is the same 36px line with a 16px icon and a 14px label: level 1 (an area) sits on the rail gutter; level 2 (a page) steps in one column and keeps its own icon, so a six-row area stays scannable without a heading row. Row height, icon size, type size and the two indents are `--nav-*` variables on `.sider-menu` in `styles.css`; change them there, not per rule. Labels are short noun phrases (`Data overview`, `Device cursors`, `Server nodes`, …) so the column reads as one block.
 
 **Light and dark themes.** The top-bar toggle switches the antd algorithm and the CSS variable set. The choice is stored in `localStorage['lattice.admin.theme']`; light is the default so the visual baseline is stable. Theme switching changes colour only, never layout.
 
@@ -147,7 +147,7 @@ These rules keep the console consistent and readable. They are reviewed as part 
 
 **Device sync vs. the admin read model.** Two distinct contracts feed this console, and they must not be confused:
 
-- `/v1/data/*` is the **device-facing** API spoken by the desktop client: `/v1/data/capabilities`, `POST /v1/data/changes:push`, `GET /v1/data/changes`, `GET /v1/data/snapshot`, `DELETE /v1/data/entities/{dataset}/{entity_id}`, `GET|PUT /v1/data/key-record` (the vault key-escrow record) and `GET|PUT|DELETE /v1/data/backups` (metadata-only backup catalog registration). It is authenticated per account and stores opaque ciphertext plus routing metadata; the node never decrypts it.
+- `/v1/data/*` is the **device-facing** API spoken by the desktop client: `/v1/data/capabilities`, `POST /v1/data/changes:push`, `GET /v1/data/changes` (with the `min_cursor` retention floor), `GET /v1/data/snapshot`, `GET /v1/data/heads` (every head including `op: delete` tombstones, for reconciliation), `DELETE /v1/data/entities/{dataset}/{entity_id}`, `GET|PUT /v1/data/key-record` (the vault key-escrow record) and `GET|PUT|DELETE /v1/data/backups` (metadata-only backup catalog registration). It is authenticated per account and stores opaque ciphertext plus routing metadata; the node never decrypts it. `[data] retention_days` (default 30, `0` = keep forever) bounds the change stream per account via the daily `data-prune` job, which prunes a contiguous prefix, publishes a monotonic `min_cursor` floor and drops expired stored batch outcomes; entity heads are never pruned, so a snapshot stays complete. This retention does **not** expire the backup catalog rows the console shows.
 - `/v1/admin/data/*` is the **operator read model** the console consumes (`admin`/`ops` only, read-only, paged): `overview`, `accounts`, `accounts/{id}`, `datasets`, `forgotten`, `backups`. It aggregates the same account tables into counts, ciphertext byte sizes, device cursors, timestamps and the registered backup manifest summaries.
 - Backup rows in `/data/backups` are written by **devices**, not by the console: a device registers a manifest summary when it creates a backup and unregisters it when it deletes one through the catalog. The console has no way to create, download or delete a backup, and it never sees backup content, file names or hashes. Because local retention can delete a backup without unregistering it, and the server has no expiry for catalog rows, a row can outlive the backup it describes.
 
@@ -180,7 +180,7 @@ drawer/per-dataset breakdown/search/empty states, `/data/accounts` backup column
 backup block and its deep link, and no console errors or page-level horizontal scrolling. For UI
 changes, also verify the following manually against a running dev stack:
 
-1. Sign in as each role and confirm the visible menu matches the permissions table (admin/ops: all seven groups; user: Plugins, Messaging and Users & devices only).
+1. Sign in as each role and confirm the visible menu matches the permissions table: admin/ops see all six areas (ops without Platform settings), and a `user` sees Messaging & delivery plus the two single-page areas promoted to top-level links (Login devices, Plugin repository).
 2. Open the data platform (`/data`, `/data/accounts`, one account detail, `/data/datasets`, `/data/forgotten`, `/data/backups`) with a seeded account and confirm the ciphertext counts render, every page has loading/error/empty states, and no content view is reachable; `/data/backups` lists the registered manifest summaries (seeded through `PUT /v1/data/backups`) with the per-dataset drawer and keeps its honest empty state when nothing has been registered.
 3. Open the dashboard (`/overview`) and confirm online, node, and dependency blocks update over SSE without a page reload.
 4. Load every list page at 1440×900 and 1280×800 and confirm no horizontal scrolling and no clipped columns.
@@ -190,7 +190,7 @@ changes, also verify the following manually against a running dev stack:
 
 ## Current scope
 
-- The data platform area is read-only: it reports ciphertext footprints, entity/dataset counts, sync cursors, forgotten markers and backup catalog manifests. Backups are created and stored on the device; the platform registers metadata only (dataset summary, entity count, bytes, device, time), so the console can list and size backups but never read or download their content. Catalog rows are written by devices through `/v1/data/backups`, so they are as fresh as the devices' registration/unregistration (local retention can leave stale rows; the server has no expiry).
+- The data platform area is read-only: it reports ciphertext footprints, entity/dataset counts, sync cursors, forgotten markers and backup catalog manifests. Backups are created and stored on the device; the platform registers metadata only (dataset summary, entity count, bytes, device, time), so the console can list and size backups but never read or download their content. Catalog rows are written by devices through `/v1/data/backups`, so they are as fresh as the devices' registration/unregistration (local retention can leave stale rows; the server's change-history retention does not expire catalog rows).
 - Plugin data snapshots are not browsable from the console: the plugin hub shows install, version and review metadata only. Synced plugin data never reaches the hub — the desktop writes it as the `plugins.state` dataset through `/v1/data` (encrypted, opaque to this server), so there is nothing plugin-data-shaped to browse or expose here.
 - Message content is not shown; only metadata and delivery state are available in zero-knowledge mode.
 - Media recordings support metadata, manifest, and full-segment download. There is no in-browser playback or MP4/OGG packaging because the server stores raw segments without transcoding.

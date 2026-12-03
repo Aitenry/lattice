@@ -341,7 +341,7 @@ export default function DataAccountDetailPage() {
             <section className="panel">
               <div className="panel-head">
                 <span className="panel-title">
-                  {t('Devices & cursors')}
+                  {t('Device cursors')}
                   <HelpTip
                     title={t(
                       'One row per registered device: the last acknowledged device sequence and its sync cursor. A cursor behind device_seq means that device still has changes to pull.',
