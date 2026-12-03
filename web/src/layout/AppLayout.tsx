@@ -57,113 +57,229 @@ interface NavItem {
   label: string
 }
 
-/** Top level of the sidebar tree: the console's six product areas. */
-interface NavGroup {
+/** Second level of the sidebar tree: a task area inside a top-level group. */
+interface NavSubgroup {
   key: string
   label: string
   icon: ReactNode
   items: NavItem[]
 }
 
+/** First level of the sidebar tree: the console's seven product areas. */
+interface NavGroup {
+  key: string
+  label: string
+  icon: ReactNode
+  subgroups: NavSubgroup[]
+}
+
 interface NavEntry extends NavItem {
-  /** Breadcrumb label of the top-level area */
+  /** Breadcrumb label of the top-level group */
   group: string
-  /** Menu key of the owning area (`group:<key>`) */
+  /** Breadcrumb label of the subgroup */
+  subgroup: string
+  /** Menu key of the owning group (`group:<key>`) */
   groupKey: string
+  /** Menu key of the owning subgroup (`group:<key>:sub:<key>`) */
+  subgroupKey: string
 }
 
 function groupMenuKey(groupKey: string): string {
   return `group:${groupKey}`
 }
 
+function subgroupMenuKey(groupKey: string, subgroupKey: string): string {
+  return `group:${groupKey}:sub:${subgroupKey}`
+}
+
 /**
- * Navigation is a **two-level tree: area → page**.
+ * Navigation is a **three-level tree: group → subgroup → destination**.
  *
- * Why two levels: the previous three-level draft (area → subgroup → page) put 8 of its
- * 14 subgroups around a single page, so reaching those pages took three clicks with a
- * middle step that offered no choice, and subgroup names repeated their page names
- * ("Devices" → "Devices", "Audit" → "Audit log"). Twenty-three pages do not need three
- * levels: every area lists its pages directly, ordered from the overview to the details
- * and from read-only to actions, so the grouping is carried by order instead of by an
- * extra heading row.
+ * Why three explicit levels: the console serves two very different jobs — a data
+ * platform (how much encrypted data exists, whose it is, is it syncing) and a
+ * messaging/operations admin plane. Flat groups made the data pages look like an
+ * afterthought; three levels let the data platform be a first-class area while every
+ * other area keeps the same predictable shape.
  *
- * Area order = product priority: data platform first (it is the landing page), then
- * messaging & delivery, users & devices, plugins & formats, operations and platform
- * settings.
+ * Group order = product priority: data platform first (it is the landing page), then
+ * plugins, messaging, users, operations, platform settings and compliance.
  *
- * The sidebar renders one accordion area at a time. Leaf routes have no ordering
- * requirement: matching takes the longest prefix.
+ * The sidebar renders one accordion group at a time and one accordion subgroup inside
+ * it. Leaf routes have no ordering requirement: matching takes the longest prefix.
  */
 const NAV_GROUPS: NavGroup[] = [
   {
     key: 'data',
     label: 'Data platform',
     icon: <DatabaseOutlined />,
-    items: [
-      { key: '/data', icon: <DashboardOutlined />, label: 'Data overview', roles: ['admin', 'ops'] },
-      { key: '/data/accounts', icon: <TeamOutlined />, label: 'Account data', roles: ['admin', 'ops'] },
-      { key: '/data/datasets', icon: <DatabaseOutlined />, label: 'Datasets', roles: ['admin', 'ops'] },
-      { key: '/data/devices', icon: <CloudSyncOutlined />, label: 'Device cursors', roles: ['admin', 'ops'] },
-      { key: '/data/backups', icon: <CloudUploadOutlined />, label: 'Backup directory', roles: ['admin', 'ops'] },
-      { key: '/data/forgotten', icon: <DeleteOutlined />, label: 'Forgotten records', roles: ['admin', 'ops'] },
+    subgroups: [
+      {
+        key: 'storage',
+        label: 'Storage',
+        icon: <DatabaseOutlined />,
+        items: [
+          { key: '/data', icon: <DashboardOutlined />, label: 'Data overview', roles: ['admin', 'ops'] },
+          { key: '/data/accounts', icon: <TeamOutlined />, label: 'Account data', roles: ['admin', 'ops'] },
+          { key: '/data/datasets', icon: <DatabaseOutlined />, label: 'Datasets', roles: ['admin', 'ops'] },
+        ],
+      },
+      {
+        key: 'sync',
+        label: 'Sync',
+        icon: <CloudSyncOutlined />,
+        items: [
+          { key: '/data/devices', icon: <ApiOutlined />, label: 'Devices & cursors', roles: ['admin', 'ops'] },
+          { key: '/data/forgotten', icon: <DeleteOutlined />, label: 'Forgotten records', roles: ['admin', 'ops'] },
+        ],
+      },
+      {
+        key: 'backups',
+        label: 'Backups',
+        icon: <CloudUploadOutlined />,
+        items: [
+          { key: '/data/backups', icon: <CloudUploadOutlined />, label: 'Backup directory', roles: ['admin', 'ops'] },
+        ],
+      },
+    ],
+  },
+  {
+    key: 'plugins',
+    label: 'Plugins',
+    icon: <AppstoreOutlined />,
+    subgroups: [
+      {
+        key: 'repository',
+        label: 'Repository',
+        icon: <AppstoreOutlined />,
+        items: [
+          { key: '/hub', icon: <AppstoreOutlined />, label: 'Plugin repository', roles: ['admin', 'ops', 'user'] },
+          { key: '/hub-review', icon: <SafetyCertificateOutlined />, label: 'Plugin review', roles: ['admin'] },
+        ],
+      },
+      {
+        key: 'runtime',
+        label: 'Runtime',
+        icon: <DeploymentUnitOutlined />,
+        items: [
+          { key: '/plugins', icon: <DeploymentUnitOutlined />, label: 'Server plugins', roles: ['admin'] },
+          { key: '/formats', icon: <CodeOutlined />, label: 'File formats', roles: ['admin', 'ops'] },
+        ],
+      },
     ],
   },
   {
     key: 'messaging',
-    label: 'Messaging & delivery',
+    label: 'Messaging',
     icon: <MessageOutlined />,
-    items: [
-      { key: '/conversations', icon: <MessageOutlined />, label: 'Conversations', roles: ['admin', 'ops', 'user'] },
-      { key: '/messages', icon: <DatabaseOutlined />, label: 'Message search', roles: ['admin', 'ops', 'user'] },
-      { key: '/topics', icon: <TagsOutlined />, label: 'Broadcast topics', roles: ['admin', 'ops', 'user'] },
-      { key: '/queue', icon: <ThunderboltOutlined />, label: 'Offline queue', roles: ['admin', 'ops'] },
-      { key: '/dlq', icon: <WarningOutlined />, label: 'Delivery failures', roles: ['admin', 'ops'] },
+    subgroups: [
+      {
+        key: 'conversations',
+        label: 'Conversations',
+        icon: <MessageOutlined />,
+        items: [
+          { key: '/conversations', icon: <MessageOutlined />, label: 'Conversation list', roles: ['admin', 'ops', 'user'] },
+        ],
+      },
+      {
+        key: 'content',
+        label: 'Content',
+        icon: <TagsOutlined />,
+        items: [
+          { key: '/messages', icon: <DatabaseOutlined />, label: 'Message search', roles: ['admin', 'ops', 'user'] },
+          { key: '/topics', icon: <TagsOutlined />, label: 'Broadcast topics', roles: ['admin', 'ops', 'user'] },
+        ],
+      },
     ],
   },
   {
     key: 'users',
     label: 'Users & devices',
     icon: <TeamOutlined />,
-    items: [
-      { key: '/users', icon: <TeamOutlined />, label: 'Users', roles: ['admin', 'ops'] },
-      { key: '/devices', icon: <ApiOutlined />, label: 'Login devices', roles: ['admin', 'ops', 'user'] },
-    ],
-  },
-  {
-    key: 'plugins',
-    label: 'Plugins & formats',
-    icon: <AppstoreOutlined />,
-    items: [
-      { key: '/hub', icon: <AppstoreOutlined />, label: 'Plugin repository', roles: ['admin', 'ops', 'user'] },
-      { key: '/hub-review', icon: <SafetyCertificateOutlined />, label: 'Plugin review', roles: ['admin'] },
-      { key: '/plugins', icon: <DeploymentUnitOutlined />, label: 'Server plugins', roles: ['admin'] },
-      { key: '/formats', icon: <CodeOutlined />, label: 'File formats', roles: ['admin', 'ops'] },
+    subgroups: [
+      {
+        key: 'accounts',
+        label: 'Accounts',
+        icon: <TeamOutlined />,
+        items: [{ key: '/users', icon: <TeamOutlined />, label: 'Users', roles: ['admin', 'ops'] }],
+      },
+      {
+        key: 'devices',
+        label: 'Devices',
+        icon: <ApiOutlined />,
+        items: [{ key: '/devices', icon: <ApiOutlined />, label: 'Login devices', roles: ['admin', 'ops', 'user'] }],
+      },
     ],
   },
   {
     key: 'operations',
     label: 'Operations',
     icon: <CloudServerOutlined />,
-    items: [
-      { key: '/overview', icon: <DashboardOutlined />, label: 'Live dashboard', roles: ['admin', 'ops'] },
-      { key: '/nodes', icon: <CloudServerOutlined />, label: 'Server nodes', roles: ['admin', 'ops'] },
-      { key: '/recordings', icon: <VideoCameraOutlined />, label: 'Media recordings', roles: ['admin', 'ops'] },
-      { key: '/audit', icon: <AuditOutlined />, label: 'Audit log', roles: ['admin', 'ops'] },
+    subgroups: [
+      {
+        key: 'services',
+        label: 'Services',
+        icon: <CloudServerOutlined />,
+        items: [
+          { key: '/overview', icon: <DashboardOutlined />, label: 'Dashboard', roles: ['admin', 'ops'] },
+          { key: '/nodes', icon: <CloudServerOutlined />, label: 'Server nodes', roles: ['admin', 'ops'] },
+          { key: '/queue', icon: <ThunderboltOutlined />, label: 'Offline queue', roles: ['admin', 'ops'] },
+          { key: '/dlq', icon: <WarningOutlined />, label: 'Delivery failures', roles: ['admin', 'ops'] },
+        ],
+      },
+      {
+        key: 'media',
+        label: 'Media',
+        icon: <VideoCameraOutlined />,
+        items: [
+          { key: '/recordings', icon: <VideoCameraOutlined />, label: 'Media recordings', roles: ['admin', 'ops'] },
+        ],
+      },
     ],
   },
   {
     key: 'platform',
     label: 'Platform settings',
     icon: <SettingOutlined />,
-    items: [
-      { key: '/config', icon: <SettingOutlined />, label: 'Dynamic config', roles: ['admin'] },
-      { key: '/keys', icon: <KeyOutlined />, label: 'Key management', roles: ['admin'] },
+    subgroups: [
+      {
+        key: 'configuration',
+        label: 'Configuration',
+        icon: <SettingOutlined />,
+        items: [{ key: '/config', icon: <SettingOutlined />, label: 'Dynamic config', roles: ['admin'] }],
+      },
+      {
+        key: 'security',
+        label: 'Security',
+        icon: <KeyOutlined />,
+        items: [{ key: '/keys', icon: <KeyOutlined />, label: 'Key management', roles: ['admin'] }],
+      },
+    ],
+  },
+  {
+    key: 'compliance',
+    label: 'Compliance',
+    icon: <AuditOutlined />,
+    subgroups: [
+      {
+        key: 'audit',
+        label: 'Audit',
+        icon: <AuditOutlined />,
+        items: [{ key: '/audit', icon: <AuditOutlined />, label: 'Audit log', roles: ['admin', 'ops'] }],
+      },
     ],
   },
 ]
 
 const NAV: NavEntry[] = NAV_GROUPS.flatMap((group) =>
-  group.items.map((item) => ({ ...item, group: group.label, groupKey: groupMenuKey(group.key) })),
+  group.subgroups.flatMap((subgroup) =>
+    subgroup.items.map((item) => ({
+      ...item,
+      group: group.label,
+      subgroup: subgroup.label,
+      groupKey: groupMenuKey(group.key),
+      subgroupKey: subgroupMenuKey(group.key, subgroup.key),
+    })),
+  ),
 )
 
 /** Longest matching route wins, so `/data/accounts` never resolves to `/data`. */
@@ -173,50 +289,42 @@ function matchNav(path: string): NavEntry | undefined {
     .pop()
 }
 
-/** Every page in an area that the role can reach (drives the single-page promotion rule). */
-function visibleItems(group: NavGroup, role: Role): NavItem[] {
-  return group.items.filter((item) => item.roles.includes(role))
-}
-
-/** Areas that still render as an expandable submenu for this role (more than one reachable page). */
-function openableGroups(role: Role): Set<string> {
-  return new Set(
-    NAV_GROUPS.filter((group) => visibleItems(group, role).length > 1).map((group) => groupMenuKey(group.key)),
-  )
-}
-
-type MenuItem = NonNullable<MenuProps['items']>[number]
-
-function buildMenu(role: Role, t: Translate, activeGroup: string | undefined): MenuProps['items'] {
-  const items: MenuItem[] = []
-  for (const group of NAV_GROUPS) {
-    const visible = visibleItems(group, role)
-    if (visible.length === 0) continue
+function buildMenu(
+  role: Role,
+  t: Translate,
+  activeGroup: string | undefined,
+  activeSubgroup: string | undefined,
+): MenuProps['items'] {
+  return NAV_GROUPS.map((group) => {
     const key = groupMenuKey(group.key)
-    // One reachable page: a submenu would only add a click, so promote it to a top-level
-    // link (today this only happens for the `user` role, e.g. its own login devices).
-    if (visible.length === 1) {
-      items.push({ key: visible[0].key, icon: visible[0].icon, label: t(visible[0].label) })
-      continue
-    }
-    // Every page in the area is one flat list; page icons keep the rows scannable now that
-    // there is no second heading level.
-    const children: MenuItem[] = visible.map((item) => ({
-      key: item.key,
-      icon: item.icon,
-      label: t(item.label),
-    }))
-    items.push({
+    const children = group.subgroups
+      .map((subgroup) => {
+        const subKey = subgroupMenuKey(group.key, subgroup.key)
+        const items = subgroup.items
+          .filter((item) => item.roles.includes(role))
+          .map((item) => ({ key: item.key, icon: item.icon, label: t(item.label) }))
+        if (items.length === 0) return null
+        return {
+          key: subKey,
+          icon: subgroup.icon,
+          label: t(subgroup.label),
+          children: items,
+          // Only relevant while expanded; the group header carries the state in the rail.
+          className: subKey === activeSubgroup ? 'nav-subgroup-current' : undefined,
+        }
+      })
+      .filter(Boolean)
+    if (children.length === 0) return null
+    return {
       key,
       icon: group.icon,
       label: t(group.label),
       children,
-      // With the rail collapsed only area icons are visible: mark the area that owns the
+      // With the rail collapsed only group icons are visible: mark the group that owns the
       // current route so the active area does not disappear.
       className: key === activeGroup ? 'nav-group-current' : undefined,
-    })
-  }
-  return items
+    }
+  }).filter(Boolean) as MenuProps['items']
 }
 
 // ---------------------------------------------------------------------------
@@ -316,16 +424,19 @@ export default function AppLayout() {
   const nav = useNavigate()
   const loc = useLocation()
   const current = useMemo(() => matchNav(loc.pathname), [loc.pathname])
-  // Accordion: one area open at a time. The key is the synthetic area key; pages are
-  // route keys and never live in openKeys.
+  // Nested accordion: at most one top-level group and one of its subgroups are open at a time.
+  // The keys here are the synthetic menu keys built from NAV (routes are only leaf keys).
   const activeGroup = current?.groupKey
-  const expandableAreas = useMemo(() => openableGroups(currentRole), [currentRole])
+  const activeSubgroup = current?.subgroupKey
   const [openKeys, setOpenKeys] = useState<string[]>(() =>
-    activeGroup && expandableAreas.has(activeGroup) ? [activeGroup] : [],
+    activeGroup && activeSubgroup ? [activeGroup, activeSubgroup] : [],
   )
   const [collapsed, setCollapsed] = useState(false)
   const [glossary, setGlossary] = useState(false)
-  const menuItems = useMemo(() => buildMenu(currentRole, t, activeGroup), [currentRole, t, activeGroup])
+  const menuItems = useMemo(
+    () => buildMenu(currentRole, t, activeGroup, activeSubgroup),
+    [currentRole, t, activeGroup, activeSubgroup],
+  )
   // Renaming in the account menu updates the header/sidebar immediately (and writes back to the local session, no re-login needed)
   const [shownName, setShownName] = useState<string | null>(session?.displayName ?? null)
   // Avatar shown in the header/account menu (null = no avatar, fall back to the name initial); updated right after saving
@@ -412,13 +523,14 @@ export default function AppLayout() {
     }
   }, [t])
 
-  // Follow the route: navigation opens the destination's area (closing the previous one), so
-  // a reload, a deep link or a link inside a page always lands with the active area visible.
-  // A promoted top-level page belongs to no open submenu, so it closes the accordion instead.
+  // Follow the route: navigation opens the destination's group and subgroup (closing the
+  // previous accordions), so a reload, a deep link or a link inside a page always lands with
+  // the active branch visible.
   useEffect(() => {
-    if (activeGroup && expandableAreas.has(activeGroup)) setOpenKeys([activeGroup])
-    else setOpenKeys([])
-  }, [activeGroup, expandableAreas, loc.pathname])
+    if (activeGroup) {
+      setOpenKeys(activeSubgroup ? [activeGroup, activeSubgroup] : [activeGroup])
+    }
+  }, [activeGroup, activeSubgroup, loc.pathname])
 
   // The sidebar can be taller than the viewport: keep the active entry visible instead of
   // leaving it clipped under the footer.
@@ -428,15 +540,27 @@ export default function AppLayout() {
   }, [loc.pathname, openKeys])
 
   /**
-   * Accordion: opening an area closes the other areas; clicking the open area closes it.
-   * While the sidebar is collapsed the Menu renders nested popups on hover instead, so the
-   * handler stays out of the way.
+   * Nested accordion: opening a group closes the other groups (and its own subgroups stay
+   * closed until picked); opening a subgroup keeps its group and closes the sibling
+   * subgroups. Clicking the open group closes it. While the sidebar is collapsed the Menu
+   * renders nested popups on hover instead, so the handler stays out of the way.
    */
   function handleOpenChange(keys: string[]) {
     if (collapsed) return
     const opened = keys.filter((key) => !openKeys.includes(key))
     const latest = opened[opened.length - 1]
-    setOpenKeys(latest ? [latest] : keys)
+    if (!latest) {
+      // Closing only: keep whatever is still open
+      setOpenKeys(keys)
+      return
+    }
+    if (latest.includes(':sub:')) {
+      // Subgroup opened: keep its owning group, close the other subgroups
+      setOpenKeys([latest.slice(0, latest.indexOf(':sub:')), latest])
+    } else {
+      // Group opened: keep only that group; its subgroups start closed
+      setOpenKeys([latest])
+    }
   }
 
   // Menu differences are enforced twice: the server rejects out-of-scope reads, and the
@@ -613,7 +737,7 @@ export default function AppLayout() {
               aria-label={collapsed ? t('Expand sidebar') : t('Collapse sidebar')}
             />
             <span className="header-crumb">
-              {t(current.group)} / <strong>{t(current.label)}</strong>
+              {t(current.group)} / {t(current.subgroup)} / <strong>{t(current.label)}</strong>
             </span>
           </div>
 
