@@ -18,12 +18,12 @@ info:
       missing/extra.
     - Value conventions (key names/enums/thresholds/command sets/parameter tables) follow design doc §17; this file only references them.
 
-    ## Coverage (103 HTTP operations + non-HTTP protocol boundaries)
+    ## Coverage (105 HTTP operations + non-HTTP protocol boundaries)
 
     - REST message API: §1 auth, §2 users and devices, §3 conversations, §4 messages, §5 uploads, §7 topics, §9.7 media helpers;
     - REST admin API: §8.1–§8.6 (online/nodes/queues/SSE/metrics/users/devices/search/plugins/formats/config/keys/audit);
     - User-facing plugin hub: §12 (`/v1/hub/*`, 14 operations) plus the admin review plane (`/v1/admin/hub/*`, 3 operations);
-    - Data platform: `/v1/data/*` (capabilities / push / pull / snapshot / forget), the account-scoped
+    - Data platform: `/v1/data/*` (capabilities / push / pull / snapshot / forget / key-record), the account-scoped
       change-stream contract of the desktop client (RFC §5, supplementary to Doc ⑤);
     - Probes: §6 (`/v1/health`, `/v1/ready`);
     - WebSocket: `GET /v1/ws` (upgrade plus frame protocol registered in the `x-ws` extension, 13 commands total);
@@ -85,7 +85,7 @@ tags:
   - name: hub
     description: User-facing plugin hub (catalog / publishing / uploads / install records / stats) · ⑤ §12
   - name: data
-    description: Account-scoped data platform for the desktop client (`/v1/data` change stream, snapshot, forget) · client RFC §5
+    description: Account-scoped data platform for the desktop client (`/v1/data` change stream, snapshot, forget, vault key escrow record) · client RFC §5
   - name: ws
     description: WebSocket main-channel upgrade endpoint (frame protocol in x-ws) · ⑤ §9
 
@@ -1866,6 +1866,21 @@ components:
           type: integer
           format: int64
           description: Current account `seq` the snapshot is consistent with.
+    KeyRecord:
+      type: object
+      required: [record]
+      description: Opaque account-level vault key escrow record (`GET`/`PUT /v1/data/key-record`).
+      properties:
+        record:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: |-
+            Client-side authenticated ciphertext holding the vault master key for this account. The
+            server stores and returns it verbatim and never decodes, parses or logs it. The limit is
+            4096 UTF-8 bytes (the real record is about 400 bytes); an empty value is `400` and an
+            oversized one is `413`.
+      example: { record: 'vault1:AAAA...' }
 
 paths:
   # ==========================================================================
@@ -4645,6 +4660,49 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
       x-doc-ref: 'client RFC §5.2'
 
+  /v1/data/key-record:
+    get:
+      tags: [data]
+      operationId: dataGetKeyRecord
+      summary: Read the account's vault key escrow record
+      description: |-
+        Returns the account's one opaque vault key escrow record, exactly as stored by
+        `PUT /v1/data/key-record`. The server never inspects or decrypts it: it is client-side
+        authenticated ciphertext that lets a signed-in device recover the vault master key.
+
+        `404` when the account has never stored a record (the client treats that as "no escrow yet"
+        and may create one after unlock/sign-in).
+      responses:
+        '200':
+          description: The stored record, returned verbatim.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeyRecord' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+      x-doc-ref: 'client RFC §5'
+
+    put:
+      tags: [data]
+      operationId: dataPutKeyRecord
+      summary: Store or replace the account's vault key escrow record
+      description: |-
+        Stores the account's one vault key escrow record (last write wins; `204`, empty body).
+        `record` is opaque, non-empty client-side authenticated ciphertext of at most 4096 UTF-8
+        bytes; the server never decodes, parses or logs it. An empty string is `400`, an oversized
+        record is `413`. Any record previously stored for the account is replaced.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeyRecord' }
+      responses:
+        '204': { description: Stored (or replaced); empty body. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+      x-doc-ref: 'client RFC §5'
+
   /v1/data/entities/{dataset}/{entity_id}:
     parameters:
       - name: dataset
@@ -4770,8 +4828,8 @@ x-openapi-provenance:
     missing/extra between the Doc ⑤ route list and this file. The historical §13 count table (v0.6 basis) has a known gap against the actual §1–§12
     list; the diff script emits count differences as WARN instead of failing.
   coverage:
-    http_operations: 103
-    http_paths: 88
+    http_operations: 105
+    http_paths: 89
     domains:
       probes: 2
       auth: 3
@@ -4783,6 +4841,6 @@ x-openapi-provenance:
       admin: 39
       media: 5
       hub: 17
-      data: 5
+      data: 7
       ws: 1
     non_http: ['WS 13 commands (x-ws)', 'MQTT topic mapping (x-mqtt-gateway)', 'internal gRPC 6 methods (x-grpc-services)']

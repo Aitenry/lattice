@@ -4,6 +4,7 @@
 
 pub mod bus;
 pub mod nats;
+pub mod partitions;
 pub mod pg;
 pub mod redis;
 pub mod s3;

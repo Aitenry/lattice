@@ -1875,8 +1875,8 @@ async fn run(st: &Arc<AppState>, name: &str) -> crate::error::Result<()> {
             st.metrics.wal_size_bytes.set(st.wal.size_bytes() as i64);
         }
         "partition-maint" => {
-            let created = pg::maintain_partitions(&st.db).await?;
-            tracing::info!(created, "partition maintenance done");
+            let ensured = pg::maintain_partitions(&st.db).await?;
+            tracing::info!(ensured, "partition maintenance done");
         }
         // Plugin hub: pending drafts past the deadline become removed (the object does not exist yet, so no object delete is needed)
         "hub-draft-clean" => {
