@@ -1,21 +1,15 @@
 /**
  * List sizing conventions.
  *
- * Goal: **no page-level scrollbar**; list height and header are fixed, and overflowing
- * data scrolls inside the list body.
+ * Goal: **no scrollbars**. A page shows the rows that fit; paging (or a tab switch)
+ * is the only overflow mechanism. The table body itself is never a scroll container.
  *
  * Division of labour:
- * - Height: `.page-fill` lets the page header + card fill the content area, `.list-card`
- *   flexes its children, and `.ant-table-body` gets overflow-y:auto (see styles.css).
- * - Trigger: the table must receive `scroll={{ y: ... }}` so rc-table splits the header
- *   and body into two containers; the numeric y is overridden by CSS `max-height:none`
- *   and the real height is whatever space the card has left.
- * - The page length is fixed and does not change with viewport height, so card height
- *   never jumps.
+ * - `.page-fill` / `.list-card` make the card fill the content area;
+ * - `useFitRows` measures the `.table-fit` box and returns the row count;
+ * - pages pass that count to the API and the pager, and never set `scroll={{ y }}`.
  */
 export const LIST_ROW_HEIGHT = 52
 
-export const LIST_PAGE_SIZE = 12
-
-/** Placeholder for the table's scroll.y: only makes antd split header/body; CSS controls the real height. */
-export const LIST_SCROLL_Y = 400
+/** Initial guess before the first measurement; `useFitRows` replaces it immediately. */
+export const LIST_PAGE_SIZE = 8

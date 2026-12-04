@@ -30,7 +30,7 @@ import type { MediaRecordingDetail, MediaRecordingRow } from '@/api/types'
 import { useAuth } from '@/auth/AuthProvider'
 import { HelpTip } from '@/components/HelpTip'
 import { JsonPeek } from '@/components/JsonPeek'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { errText } from '@/lib/errors'
 import { fmtBytes, fmtTime } from '@/lib/format'
 import { useI18n, type Translate } from '@/i18n'
@@ -44,7 +44,8 @@ import { useI18n, type Translate } from '@/i18n'
  * - Recording is off by default (`[media] record_enabled=false`), and the empty state has to say so, otherwise
  *   operators will assume the feature is broken;
  * - The list uses reverse cursor paging (`before` = last id of the previous page), hence "Previous/Next"
- *   instead of antd page numbers: a cursor cannot know the total, and the page length is fixed at `LIST_PAGE_SIZE`;
+ *   instead of antd page numbers: a cursor cannot know the total, and the page length is
+ *   derived from the height that is actually available (`useFitRows`);
  * - The API returns metadata only, **never any payload or frame content**, so the table neither shows nor requests it.
  */
 
@@ -136,6 +137,7 @@ export default function RecordingsPage() {
   const [detail, setDetail] = useState<MediaRecordingDetail | null>(null)
   const [detailErr, setDetailErr] = useState<string | null>(null)
   const [downloading, setDownloading] = useState(false)
+  const { ref: tableRef, pageSize } = useFitRows({ chrome: 46 })
 
   const load = useCallback(async () => {
     if (!canRead) return
@@ -145,7 +147,7 @@ export default function RecordingsPage() {
     try {
       const r = await listMediaRecordings({
         stream_id: streamFilter || undefined,
-        limit: LIST_PAGE_SIZE,
+        limit: pageSize,
         before: stack[stack.length - 1],
       })
       if (seq !== reqSeq.current) return
@@ -160,7 +162,12 @@ export default function RecordingsPage() {
     } finally {
       if (seq === reqSeq.current) setLoading(false)
     }
-  }, [canRead, stack, streamFilter])
+  }, [canRead, stack, streamFilter, pageSize])
+
+  // A new window height changes the page length; restart from the newest recording.
+  useEffect(() => {
+    setStack([undefined])
+  }, [pageSize])
 
   useEffect(() => {
     void load()
@@ -323,6 +330,7 @@ export default function RecordingsPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         {loading && rows.length === 0 ? (
           <div className="recordings-skeleton" aria-busy="true" aria-label={t('Loading recordings')}>
             <Skeleton active title={false} paragraph={{ rows: 8 }} />
@@ -330,7 +338,6 @@ export default function RecordingsPage() {
         ) : (
           <Table<MediaRecordingRow>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey="id"
           loading={loading}
           dataSource={rows}
@@ -434,6 +441,7 @@ export default function RecordingsPage() {
               ]}
             />
           )}
+        </div>
 
         <div className="card-pager">
           <span

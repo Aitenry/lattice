@@ -72,6 +72,15 @@ export const CSS_VAR: Record<string, [light: string, dark: string]> = {
   'scroll-thumb': ['#cbd5e1', '#334155'],
   'scroll-thumb-hover': ['#94a3b8', '#475569'],
 
+  // Categorical data-visualisation ramp (dataset composition, share bars). Never used
+  // for UI chrome: the primary colour stays the only interactive accent.
+  'chart-1': ['#2563eb', '#60a5fa'],
+  'chart-2': ['#7c3aed', '#a78bfa'],
+  'chart-3': ['#0891b2', '#22d3ee'],
+  'chart-4': ['#16a34a', '#4ade80'],
+  'chart-5': ['#d97706', '#fbbf24'],
+  'chart-6': ['#94a3b8', '#64748b'],
+
   // Stat-card icon backgrounds (StatCard tone)
   'tone-blue-bg': ['#eff6ff', 'rgba(59, 130, 246, 0.18)'],
   'tone-blue-fg': ['#1d4ed8', '#93c5fd'],
@@ -129,18 +138,18 @@ export const lightTheme: ThemeConfig = {
   },
   components: {
     Layout: {
-      siderBg: '#0f172a',
+      siderBg: '#14181f',
       headerBg: '#ffffff',
       headerHeight: 60,
       headerPadding: '0 20px',
       bodyBg: '#f5f7fa',
     },
     Menu: {
-      darkItemBg: '#0f172a',
-      darkSubMenuItemBg: '#0f172a',
+      darkItemBg: '#14181f',
+      darkSubMenuItemBg: '#14181f',
       darkItemColor: 'rgba(226, 232, 240, 0.72)',
-      darkItemHoverBg: 'rgba(148, 163, 184, 0.12)',
-      darkItemSelectedBg: '#2563eb',
+      darkItemHoverBg: 'rgba(148, 163, 184, 0.1)',
+      darkItemSelectedBg: 'rgba(96, 165, 250, 0.16)',
       darkItemSelectedColor: '#ffffff',
       itemHeight: 40,
       itemBorderRadius: 8,
@@ -203,18 +212,18 @@ export const darkTheme: ThemeConfig = {
   },
   components: {
     Layout: {
-      siderBg: '#0a101c',
+      siderBg: '#0e1116',
       headerBg: '#0f172a',
       headerHeight: 60,
       headerPadding: '0 20px',
       bodyBg: '#0b1220',
     },
     Menu: {
-      darkItemBg: '#0a101c',
-      darkSubMenuItemBg: '#0a101c',
+      darkItemBg: '#0e1116',
+      darkSubMenuItemBg: '#0e1116',
       darkItemColor: 'rgba(203, 213, 225, 0.72)',
-      darkItemHoverBg: 'rgba(148, 163, 184, 0.16)',
-      darkItemSelectedBg: '#2563eb',
+      darkItemHoverBg: 'rgba(148, 163, 184, 0.14)',
+      darkItemSelectedBg: 'rgba(96, 165, 250, 0.16)',
       darkItemSelectedColor: '#ffffff',
       itemHeight: 40,
       itemBorderRadius: 8,

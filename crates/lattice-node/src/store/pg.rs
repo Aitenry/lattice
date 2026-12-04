@@ -1987,14 +1987,25 @@ pub async fn clean_dedup(pool: &Pool, limit: i64) -> Result<u64> {
     Ok(r.rows_affected())
 }
 
-/// Partition pre-creation (⑥ §2.5 `lock:partition-maint`).
+/// Idempotent time-partition maintenance (⑥ §2.5 `lock:partition-maint`).
 ///
+/// The windows slide with "now" because the migration pre-creates partitions **once**, around the
+/// migration date; a long-running deployment would otherwise leave the window behind:
 /// - `messages`: monthly, 3 months ahead;
-/// - `metric_snapshot`: **daily**, from 1 day before to 7 days ahead (⑥ §2.2/§2.5/§2.6: online retention 30 days,
-///   so the partition span must be shorter than the retention period, otherwise `DROP` cannot drop old partitions), and also drop daily partitions older than retention
+/// - `audit_log`: **weekly, current ISO week − 2 … + 4** (once the current week has no partition,
+///   every audit write fails with `no partition of relation "audit_log" found for row`);
+/// - `metric_snapshot`: **daily, yesterday … + 7 days** (⑥ §2.2/§2.5/§2.6: online retention 30 days,
+///   so the partition span must be shorter than the retention period, otherwise `DROP` cannot remove
+///   old partitions cleanly), and also drop daily partitions older than retention
 ///   (trend data outside retention needs no cold archive; long-period data lives in Prometheus).
+///
+/// The window → name/bounds/DDL rules are pure functions in [`crate::store::partitions`]; this function
+/// only executes the generated `CREATE TABLE IF NOT EXISTS ... PARTITION OF` statements. It is safe to
+/// run on every startup and every daily tick: existing partitions are skipped by the migration's same
+/// names/shape, and an individual DDL failure is logged and retried on the next round. Returns the
+/// number of partition windows ensured this round.
 pub async fn maintain_partitions(pool: &Pool) -> Result<u64> {
-    let mut created = 0u64;
+    let mut ensured = 0u64;
 
     // Boundaries must come directly from SQL (consistent with migrations/0002).
     // Do not reverse-parse from partition names: `substring(x from 'y(\d{4})m(\d{2})')` returns only the **first** capture group,
@@ -2020,28 +2031,35 @@ pub async fn maintain_partitions(pool: &Pool) -> Result<u64> {
              for values from ('{from}') to ('{to}')"
         );
         match sqlx::query(&ddl).execute(pool).await {
-            Ok(r) => created += r.rows_affected(),
+            Ok(_) => ensured += 1,
             Err(e) => tracing::warn!(error = %e, partition = %part, "partition precreate failed"),
         }
     }
 
-    // metric_snapshot: pre-create daily (from 1 day before to 7 days ahead)
-    let days: Vec<(String, String, String)> = sqlx::query_as(
-        "select format('metric_snapshot_y%sm%sd%s', to_char(d,'YYYY'), to_char(d,'MM'), to_char(d,'DD')),
-                d::text, (d + 1)::text
-           from (select (current_date + i)::date as d from generate_series(-1, 7) as i) s",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(db)?;
-    for (part, from, to) in days {
-        let ddl = format!(
-            "create table if not exists {part} partition of metric_snapshot \
-             for values from ('{from}') to ('{to}')"
-        );
+    // audit_log: weekly, current ISO week − 2 … + 4. Re-derive the window from "now" every round so the
+    // covered span keeps sliding forward (the migration's fixed window expires within weeks).
+    for spec in super::partitions::audit_log_partitions(Utc::now()) {
+        let ddl = spec.create_sql();
         match sqlx::query(&ddl).execute(pool).await {
-            Ok(r) => created += r.rows_affected(),
-            Err(e) => tracing::warn!(error = %e, partition = %part, "metric partition precreate failed"),
+            Ok(_) => ensured += 1,
+            Err(e) => tracing::warn!(
+                error = %e,
+                partition = %spec.name,
+                "audit log partition precreate failed"
+            ),
+        }
+    }
+
+    // metric_snapshot: pre-create daily (from 1 day before to 7 days ahead), same windows as the migration.
+    for spec in super::partitions::metric_snapshot_partitions(Utc::now()) {
+        let ddl = spec.create_sql();
+        match sqlx::query(&ddl).execute(pool).await {
+            Ok(_) => ensured += 1,
+            Err(e) => tracing::warn!(
+                error = %e,
+                partition = %spec.name,
+                "metric partition precreate failed"
+            ),
         }
     }
 
@@ -2060,7 +2078,7 @@ pub async fn maintain_partitions(pool: &Pool) -> Result<u64> {
         }
     }
 
-    Ok(created)
+    Ok(ensured)
 }
 
 // ---------------------------------------------------------------------------

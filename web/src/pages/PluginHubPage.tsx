@@ -25,7 +25,6 @@ import {
 } from 'antd'
 import {
   ClockCircleOutlined,
-  CloudSyncOutlined,
   CloudUploadOutlined,
   DownloadOutlined,
   InboxOutlined,
@@ -60,6 +59,7 @@ import type {
 } from '@/api/types'
 import { useAuth } from '@/auth/AuthProvider'
 import { HelpTip } from '@/components/HelpTip'
+import { useFitCards } from '@/components/useFitCards'
 import { HubPluginDetailDrawer } from '@/components/HubPluginDetailDrawer'
 import { PluginIcon } from '@/components/PluginIcon'
 import { useI18n, type Translate } from '@/i18n'
@@ -87,7 +87,7 @@ import { hubCategoryOptions, hubOwnerLabel } from '@/lib/labels'
  */
 
 /** Fixed catalogue page size (same as the list pages, so the height does not jump when paging) */
-const PAGE_SIZE = 12
+
 /** Design §17.16: plugin package limit 20MiB */
 const MAX_PACKAGE_BYTES = 20 * 1024 * 1024
 /** v2 contract §1.1 / §17.16: per-version source archive limit 50MiB */
@@ -490,6 +490,10 @@ export default function PluginHubPage() {
   // Administrator review lives on its own page (`/hub-review`), not here.
   const [view, setView] = useState<'catalog' | 'mine'>('catalog')
   const [mine, setMine] = useState<HubMineRow[]>([])
+  const [minePage, setMinePage] = useState(1)
+  const catalogFit = useFitCards()
+  const mineFit = useFitCards()
+  const pageSize = catalogFit.pageSize
   // Admin shortcut: the queue itself is an independent page (`/hub-review`), but its size is
   // worth surfacing where reviews are triggered.
   const [pendingReviews, setPendingReviews] = useState(0)
@@ -535,7 +539,7 @@ export default function PluginHubPage() {
         category,
         sort,
         page,
-        page_size: PAGE_SIZE,
+        page_size: pageSize,
       })
       setItems(r.items ?? [])
       setTotal(r.total ?? 0)
@@ -544,7 +548,16 @@ export default function PluginHubPage() {
     } finally {
       setLoading(false)
     }
-  }, [search, category, sort, page])
+  }, [search, category, sort, page, pageSize])
+
+  // A resize changes how many cards fit; restart both grids from the first page.
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
+
+  useEffect(() => {
+    setMinePage(1)
+  }, [mineFit.pageSize])
 
   const loadMine = useCallback(async () => {
     try {
@@ -1058,9 +1071,6 @@ export default function PluginHubPage() {
                 </Button>
               </Badge>
             )}
-            <Button icon={<CloudSyncOutlined />} onClick={() => nav('/hub-data')}>
-              {t('My plugin data')}
-            </Button>
             <Button icon={<ReloadOutlined />} loading={loading} onClick={refreshAll}>
               {t('Refresh')}
             </Button>
@@ -1073,10 +1083,10 @@ export default function PluginHubPage() {
         {/* My plugins: a card grid, the same visual language as the catalogue — not a table. */}
         {view === 'mine' && (
           <>
-            <div className="hub-scroll">
+            <div className="hub-scroll" ref={mineFit.ref}>
               {mine.length > 0 ? (
                 <div className="hub-grid">
-                  {mine.map((item) => (
+                  {mine.slice((minePage - 1) * mineFit.pageSize, minePage * mineFit.pageSize).map((item) => (
                     <MyPluginCard
                       key={item.plugin_id}
                       item={item}
@@ -1102,6 +1112,16 @@ export default function PluginHubPage() {
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                   {t('Includes submissions that are not approved yet')}
                 </Typography.Text>
+                {mine.length > mineFit.pageSize && (
+                  <Pagination
+                    size="small"
+                    current={minePage}
+                    pageSize={mineFit.pageSize}
+                    total={mine.length}
+                    showSizeChanger={false}
+                    onChange={setMinePage}
+                  />
+                )}
               </div>
             )}
           </>
@@ -1140,7 +1160,7 @@ export default function PluginHubPage() {
               </div>
             </div>
 
-            <div className="hub-scroll">
+            <div className="hub-scroll" ref={catalogFit.ref}>
               <Spin spinning={loading}>
                 {items.length > 0 ? (
                   <div className="hub-grid">
@@ -1166,7 +1186,7 @@ export default function PluginHubPage() {
               <div className="hub-pager">
                 <Pagination
                   current={page}
-                  pageSize={PAGE_SIZE}
+                  pageSize={pageSize}
                   total={total}
                   showSizeChanger={false}
                   showTotal={(count) => t('{count} plugins', { count })}

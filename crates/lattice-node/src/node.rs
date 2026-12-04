@@ -28,6 +28,19 @@ pub async fn build(cfg: Config) -> crate::Result<Arc<AppState>> {
     // 2) Migration (runs once per deployment; idempotent and re-entrant, ⑥ §8)
     store::pg::migrate(&db).await?;
 
+    // 2.1) Time-partition maintenance on every start (⑥ §2.5 `lock:partition-maint`): the migration
+    //      pre-creates `audit_log` / `metric_snapshot` partitions only around its own run date, so a
+    //      long-running deployment eventually has no partition for "now" and every audit write fails
+    //      with `no partition of relation "audit_log" found for row`. The same idempotent plan runs
+    //      daily in the `partition-maint` job; running it here closes the window before the node
+    //      accepts traffic. Best effort: a failure is logged and the daily job retries, startup continues.
+    match store::pg::maintain_partitions(&db).await {
+        Ok(ensured) => tracing::debug!(ensured, "startup partition maintenance done"),
+        Err(e) => {
+            tracing::warn!(error = %e, "startup partition maintenance failed (daily job will retry)")
+        }
+    }
+
     let node_id = if cfg.node.id.is_empty() {
         lattice_core::ids::new_id()
     } else {

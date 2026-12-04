@@ -30,6 +30,8 @@ pub struct Config {
     pub compliance: ComplianceCfg,
     /// Object-storage maintenance (E04: residual multipart GC).
     pub maintenance: MaintenanceCfg,
+    /// Account-scoped data-platform change-history retention (`/v1/data`; client RFC §5).
+    pub data: DataCfg,
     /// QUIC/WebTransport server relay skeleton (design §17.9 path ②; off by default).
     pub quic: QuicCfg,
     /// WebTransport(HTTP/3) browser gateway (design §17.9 path ②; off by default).
@@ -742,10 +744,46 @@ impl Default for MaintenanceCfg {
         }
     }
 }
+/// Default change-history retention for the account-scoped data platform (`data_changes` /
+/// `data_batches`): 30 days. `0` = keep forever (retention disabled; unbounded growth).
+pub const DATA_RETENTION_DAYS_DEFAULT: u64 = 30;
+/// `[data]` account-scoped data-platform retention (`/v1/data`, client RFC §5).
+///
+/// The retention job deletes one contiguous **prefix** of each account's dense change stream
+/// (`data_changes`) once it is older than the window, publishes the new `min_cursor` floor, and drops
+/// stored batch outcomes (`data_batches`) whose lost-ack replay window has expired. Entity heads
+/// (`data_entity_heads`) are never pruned, so snapshots stay complete.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DataCfg {
+    /// Change-history retention window (days): default 30; **`0` = retention disabled** (nothing is
+    /// pruned, so `data_changes`/`data_batches` grow without bound — use only for debugging or when
+    /// another component owns the lifecycle).
+    ///
+    /// Deployments and tests can override it with `LATTICE__DATA__RETENTION_DAYS`.
+    pub retention_days: u64,
+}
+impl DataCfg {
+    /// Whether retention pruning is enabled (`0` = disabled).
+    pub fn retention_enabled(&self) -> bool {
+        self.retention_days > 0
+    }
+    /// Effective retention window in days (`u64 → i64` overflow saturates at `i64::MAX`;
+    /// `0` means disabled, callers should check [`Self::retention_enabled`] first).
+    pub fn effective_retention_days(&self) -> i64 {
+        i64::try_from(self.retention_days).unwrap_or(i64::MAX)
+    }
+}
+impl Default for DataCfg {
+    fn default() -> Self {
+        DataCfg {
+            retention_days: DATA_RETENTION_DAYS_DEFAULT,
+        }
+    }
+}
 /// QUIC/WebTransport server relay skeleton config (design §17.9 path ②; PL-13 13.3).
 ///
-/// **Compile-time and runtime switches**:
-/// - compile time: crate feature `quic` (off by default). When off, this section still parses (so staged config can be persisted)
+/// **Compile-time and runtime switches**:/// - compile time: crate feature `quic` (off by default). When off, this section still parses (so staged config can be persisted)
 ///   but the node only logs one WARN at startup and does not listen on UDP;
 /// - runtime: with `enabled=false` (default) it does not listen even when the feature is on.
 ///
@@ -1392,6 +1430,7 @@ impl Default for Config {
             media: MediaCfg::default(),
             compliance: ComplianceCfg::default(),
             maintenance: MaintenanceCfg::default(),
+            data: DataCfg::default(),
             quic: QuicCfg::default(),
             webtransport: WebTransportCfg::default(),
             policy: PolicyCfg::default(),
@@ -2110,6 +2149,13 @@ impl Config {
                         self.maintenance.object_gc_grace_days = n;
                     }
                 }
+                // Data-platform change-history retention (client RFC §5):
+                // `LATTICE__DATA__RETENTION_DAYS=0` disables pruning.
+                [s, f] if s == "data" && f == "retention_days" => {
+                    if let Ok(n) = v.parse::<u64>() {
+                        self.data.retention_days = n;
+                    }
+                }
                 // QUIC server relay skeleton (feature=quic; E2E enables it via env and points it at a separate port/temporary certificate)
                 [s, f] if s == "quic" && f == "enabled" => {
                     self.quic.enabled = matches!(v.as_str(), "1" | "true" | "TRUE" | "True")
@@ -2416,6 +2462,12 @@ archive_interval_secs = 86400            # job interval (seconds); 0 invalid →
 object_gc_enabled = false                # true = reclaim archived object candidates + unreferenced cold-bucket objects
 object_gc_interval_secs = 86400          # job interval (seconds); 0 invalid → default 86400, 1s floor
 object_gc_grace_days = 30                # grace period for archived objects (days, design §4.1 "delete 30 days after invalidation"; 0=immediate, E2E only)
+[data]
+# Account-scoped data-platform change-history retention (client RFC §5). A daily job deletes a
+# contiguous prefix of each account's dense change stream older than the window, advances the
+# account `min_cursor` floor (clients below it rebuild from /v1/data/snapshot) and drops expired
+# stored batch outcomes. Entity heads are never pruned, so snapshots stay complete.
+retention_days = 30                      # history/batch-outcome retention (days); 0 = keep forever (unbounded growth)
 [quic]
 # QUIC/WebTransport server relay skeleton (design §17.9 path ②; the unfinished P4 item of PL-13 13.3).
 # Dual switch: compile-time feature `quic` (off by default) + this section's enabled (default false).
@@ -3547,6 +3599,37 @@ mod tests {
             Duration::from_secs(3)
         );
         assert_eq!(cfg.maintenance.effective_object_gc_grace_days(), 0);
+    }
+    // ---- Data-platform history retention (`[data] retention_days`) ----
+    #[test]
+    fn data_retention_defaults_to_30_days_and_env_override_parses() {
+        // Default: 30-day retention, enabled; 0 means "keep forever" and disables pruning.
+        let cfg = Config::default();
+        assert_eq!(cfg.data.retention_days, DATA_RETENTION_DAYS_DEFAULT);
+        assert_eq!(cfg.data.retention_days, 30);
+        assert!(cfg.data.retention_enabled());
+        assert_eq!(cfg.data.effective_retention_days(), 30);
+        let mut disabled = cfg.data.clone();
+        disabled.retention_days = 0;
+        assert!(!disabled.retention_enabled());
+        assert_eq!(disabled.effective_retention_days(), 0);
+        // Saturates rather than panicking on a nonsensical u64::MAX value.
+        let mut huge = cfg.data.clone();
+        huge.retention_days = u64::MAX;
+        assert_eq!(huge.effective_retention_days(), i64::MAX);
+
+        // SAMPLE_TOML carries the same section (deployment-file drift check).
+        let sample: Config = toml::from_str(SAMPLE_TOML).unwrap();
+        assert_eq!(sample.data.retention_days, 30);
+        assert!(sample.data.retention_enabled());
+
+        // Deployments/tests override through `LATTICE__DATA__RETENTION_DAYS`.
+        std::env::set_var("LATTICE__DATA__RETENTION_DAYS", "7");
+        let mut env = Config::default();
+        env.apply_env();
+        std::env::remove_var("LATTICE__DATA__RETENTION_DAYS");
+        assert_eq!(env.data.retention_days, 7);
+        assert_eq!(env.data.effective_retention_days(), 7);
     }
     // ---- E31: `[pipeline] bypass` stage bypass config ----
     fn valid_kek_b64() -> String {

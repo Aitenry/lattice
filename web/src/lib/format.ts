@@ -27,9 +27,10 @@ export function fmtRelative(v: string | null | undefined): string {
   return fmtTime(v)
 }
 
+/** Human-readable byte size. Data-platform numbers are ciphertext sizes, shown in binary units (KiB/MiB/…) */
 export function fmtBytes(n: number | null | undefined): string {
   if (n == null) return '—'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
   let v = n
   let i = 0
   while (v >= 1024 && i < units.length - 1) {

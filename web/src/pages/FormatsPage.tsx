@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Button, Card, Empty, Form, Input, Modal, Space, Table, Tag, Typography, App as AntApp } from 'antd'
+import { Alert, Button, Card, Drawer, Empty, Form, Input, Modal, Space, Table, Tag, Typography, App as AntApp } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { errText } from '@/lib/errors'
 import { listFormats, upsertFormat } from '@/api/endpoints'
 import type { FormatRow } from '@/api/types'
@@ -17,7 +17,8 @@ export default function FormatsPage() {
   const [rows, setRows] = useState<FormatRow[]>([])
   const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
+  const [rawRow, setRawRow] = useState<FormatRow | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
@@ -86,9 +87,9 @@ export default function FormatsPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<FormatRow>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey={(r) => String(r.id ?? `${r.type}:${r.mime}`)}
           loading={loading}
           dataSource={rows.slice((page - 1) * pageSize, page * pageSize)}
@@ -100,11 +101,6 @@ export default function FormatsPage() {
             showSizeChanger: false,
             onChange: (p) => setPage(p),
             showTotal: (count) => t('{count} formats', { count }),
-          }}
-          expandable={{
-            expandedRowRender: (r) => (
-              <JsonPeek data={r} label={t('Raw response of the format registry endpoint (GET /v1/admin/formats)')} />
-            ),
           }}
           columns={[
             {
@@ -128,9 +124,31 @@ export default function FormatsPage() {
               dataIndex: 'handler',
               render: (v: string) => <span className="cell-sub">{v}</span>,
             },
+            {
+              title: t('Details'),
+              width: 96,
+              render: (_, r) => (
+                <Typography.Link onClick={() => setRawRow(r)}>{t('Raw value')}</Typography.Link>
+              ),
+            },
           ]}
         />
+        </div>
       </Card>
+
+      <Drawer
+        open={Boolean(rawRow)}
+        width={560}
+        title={t('Raw value')}
+        onClose={() => setRawRow(null)}
+      >
+        {rawRow && (
+          <JsonPeek
+            data={rawRow}
+            label={t('Raw response of the format registry endpoint (GET /v1/admin/formats)')}
+          />
+        )}
+      </Drawer>
 
       <Modal
         open={open}

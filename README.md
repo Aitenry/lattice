@@ -41,13 +41,15 @@ Three cooperating pieces live in this repository:
 - **Platform node** — `crates/lattice-node`, a stateless Rust service that owns protocol ingress,
   the message pipeline, routing, storage, the media plane, the admin API, and observability. The
   same crate also builds `lattice-transfer`, a separate stateless process for the download plane.
-- **Operations console** — `web/`, a React + TypeScript + Ant Design single-page app for users,
-  devices, conversations, queues, media, audit, plugins, formats, configuration, and keys.
+- **Operations console** — `web/`, a React + TypeScript + Ant Design single-page app. The data
+  platform is its first-class area (account/dataset ciphertext footprint, sync cursors, forgotten
+  entities, registered backups); the rest covers users, devices, conversations, queues, media,
+  audit, plugins, formats, configuration and keys.
 - **Delivery assets** — OpenAPI 3.1 and protobuf contracts, Docker Compose stacks (development,
   single-host production, HA drill), a Helm chart, production component templates, observability
   assets, and the E2E/drill scripts that verify all of it.
 
-The shared design document is **v0.19** (draft). This repository is the **v0.1.1** implementation of
+The shared design document is **v0.19** (draft). This repository is the **v0.1.2** implementation of
 the platform side. The Tauri desktop client is specified in [`client/docs/`](client/docs/) but is
 not implemented here.
 
@@ -57,8 +59,8 @@ not implemented here.
 
 ### Protocol ingress
 
-- **REST and SSE** under `/v1`, described by a hand-written OpenAPI 3.1 contract (97 operations
-  across 82 paths) with a uniform error envelope, idempotency keys, and rate-limit headers.
+- **REST and SSE** under `/v1`, described by a hand-written OpenAPI 3.1 contract (115 operations
+  across 97 paths) with a uniform error envelope, idempotency keys, and rate-limit headers.
 - **WebSocket** at `GET /v1/ws` on the same port as REST: length-prefixed binary frames, 13
   commands, heartbeat/keepalive, per-connection bounded queues, and counted drops under backpressure.
 - **MQTT 3.1.1/5 subset** for devices: QoS 0/1/2 with retransmission, persistent sessions, retained
@@ -108,8 +110,36 @@ not implemented here.
 
 - A user-facing distribution plane at `/v1/hub/*` (17 operations): catalog, publish (metadata plus
   raw bytes), versions, source archives, downloads, install records, statistics, and admin review.
-- SHA-256 verified packages, per-version source archives, cross-device install records, and
-  optimistic `data_rev` conflict detection (`409`, never silently overwritten).
+- SHA-256 verified packages, per-version source archives and cross-device install records (version,
+  enabled state, device id). Plugin **data** is not exchanged here any more: the shipped desktop
+  client syncs it through the data platform's `/v1/data` API as the `plugins.state` dataset, and the
+  install-record handlers only send/receive install metadata from its point of view. The older
+  `data` / `data_rev` / `include_data` install-record fields remain in the API for compatibility with
+  clients that predate the retirement; they are not part of the current desktop flow.
+
+### Data platform
+
+- An account-scoped, zero-knowledge sync API at `/v1/data` (11 operations): capability negotiation,
+  device-ordered push with persisted batch outcomes and device-epoch restart inference, a dense
+  per-account pull stream with a `min_cursor` retention floor, snapshots, the full head set
+  (`GET /v1/data/heads`, including delete tombstones), per-entity purge, plus two account services
+  that carry no entity payloads — the vault key-escrow record (`/v1/data/key-record`) and the
+  metadata-only backup catalog (`/v1/data/backups`).
+- **Bounded change history.** `[data] retention_days` (default 30; `0` keeps forever) drives a daily
+  `data-prune` maintenance job (its first loop iteration is the startup catch-up). It deletes one
+  contiguous prefix of each account's dense change stream (`seq <= floor`), advances that account's
+  `min_cursor` floor (`min_cursor = floor + 1`, monotonic, never above `next_seq`, newest row always
+  kept) and drops expired stored batch outcomes. Entity heads are never pruned, so snapshots stay
+  complete and a client below the floor rebuilds from `/v1/data/snapshot`. The backup **catalog** rows
+  remain device-registered metadata with no server-side expiry.
+- `payload`/`payload_hash` are opaque: the node stores and returns the desktop client's end-to-end
+  ciphertext and never decodes, parses, compares or logs it. A purge appends an empty-payload
+  tombstone, keeps `seq` dense, and a permanent forget marker blocks resurrection.
+- An operator read plane at `/v1/admin/data/*` (6 operations, `admin`/`ops` only) aggregates the same
+  tables: platform totals, per-account footprint and dataset breakdown, device cursors, forgotten
+  markers and registered backup rows. It exposes counts, ciphertext sizes and timestamps only.
+- A time-partition maintainer re-derives the `audit_log` (weekly) and `metric_snapshot` (daily)
+  windows at startup and daily, so a long-running deployment never loses its hot partitions.
 
 ### Download transfer plane
 
@@ -148,8 +178,19 @@ not implemented here.
 
 ### Console
 
-- Screens for overview, users, devices, conversations, messages, queues and DLQ, topics, recordings,
-  audit, plugin catalog and review, server plugins, formats, dynamic configuration, keys, and nodes.
+- A **two-level navigation (area → page)** led by the **data platform**, so no destination is
+  more than two clicks away: data overview (platform totals, dataset table, top accounts,
+  backup counts/bytes), account data with per-account detail (dataset breakdown, device
+  cursors, escrowed key-record presence, newest registered backups), datasets, device cursors,
+  forgotten records, and a backup directory built from the device-registered manifests
+  (per-dataset breakdown drawer, account/device/time/size columns).
+- The other five areas cover messaging & delivery (conversations, message search, broadcast topics,
+  offline queue, delivery failures), users & devices, plugins & formats (repository, review, server
+  plugins, file formats), operations (live dashboard, server nodes, media recordings, audit log) and
+  platform settings (dynamic config, key management). Plugin **data** snapshots are not browsable
+  anywhere; the plugin pages keep install/version/review metadata only.
+- A regular `user` lands on the plugin repository (`/hub`); operators/admins land on the data
+  overview (`/data`), and the `/v1/admin/data/*` read plane is gated to `admin`/`ops` server-side.
 - Single-flight JWT refresh, SSE with exponential backoff, role-aware navigation, English source plus
   a Simplified Chinese overlay, and light/dark themes.
 
@@ -253,8 +294,8 @@ degradation matrix rather than assuming it.
 │   ├── lattice-core/            Shared types: Envelope, frames, IDs, keys, protocol constants (no I/O)
 │   ├── lattice-plugins/         Manifest, registry, sidecar client, conversion, signatures, WASM host
 │   └── lattice-node/            Platform node runtime + the `lattice-transfer` binary
-│       ├── migrations/          12 embedded SQL migrations, applied at startup under a lock
-│       └── src/                 transport, pipeline, routing, store, auth, admin, hub, transfer, live, jobs
+│       ├── migrations/          16 embedded SQL migrations, applied at startup under a lock
+│       └── src/                 transport, pipeline, routing, store, auth, admin, hub, data, transfer, live, jobs
 ├── web/                         Operations console (React 18, TypeScript, Ant Design, Vite)
 ├── deploy/
 │   ├── compose/                 dev.yaml, prod.yaml (single host), ha-dev.yaml (drills)
@@ -485,7 +526,7 @@ require validation in the target environment.
 
 | Artifact | Scope |
 | --- | --- |
-| [`openapi/lattice.openapi.yaml`](openapi/lattice.openapi.yaml) | 97 HTTP operations across 82 paths, plus `x-ws` (13 commands), `x-mqtt-gateway`, `x-grpc-services`, and provenance extensions |
+| [`openapi/lattice.openapi.yaml`](openapi/lattice.openapi.yaml) | 115 HTTP operations across 97 paths, plus `x-ws` (13 commands), `x-mqtt-gateway`, `x-grpc-services`, and provenance extensions. Includes the device-facing `[data]` API (`/v1/data`, 11 operations incl. `GET /v1/data/heads`) and the operator data read model (`/v1/admin/data`, 6 operations) |
 | [`proto/lattice.proto`](proto/lattice.proto) | Internal `NodeInternal` and `PluginSidecar` gRPC services |
 | [`openapi/README.md`](openapi/README.md) | Coverage table, conventions, and validation notes |
 | [`crates/README.md`](crates/README.md) | Crate layout, node modules, run and test notes |
@@ -532,7 +573,7 @@ SLO certification. Large-scale scenarios — 50k connection storms, ≥10k msg/s
 | Item | Value |
 | --- | --- |
 | Design document | **v0.19** draft |
-| Platform implementation | `0.1.1` (node, transfer plane, console, deployment assets) |
+| Platform implementation | `0.1.2` (node, transfer plane, console, deployment assets) |
 | Platform plan ledger | 161 acceptance items — 123 complete, 32 partial, 6 open; 9 executable work packages remaining ([`platform/plan/`](platform/plan/README.md), [`REMAINING.md`](platform/plan/REMAINING.md)) |
 | Desktop client | Specified in [`client/docs/`](client/docs/), not implemented in this repository |
 
@@ -546,6 +587,13 @@ Known boundaries, stated so they are not mistaken for missing documentation:
   supported; it is not a general-purpose broker.
 - The **production templates** are reviewed starting points; multi-host validation remains an
   operator responsibility.
+- The **data platform is account-scoped and metadata-light**: `/v1/data` stores the desktop client's
+  opaque ciphertext, while the backup catalog registers only manifest summaries (datasets, counts,
+  sizes, device, time) — backup content never leaves the device. The **change stream is bounded** by
+  `[data] retention_days` (default 30; `0` = keep forever) and the daily `data-prune` job, which keeps
+  a contiguous retained suffix and publishes a monotonic `min_cursor` floor; entity heads are never
+  pruned. The **backup catalog has no server-side expiry** yet, so catalog rows (not change history)
+  still grow with device registrations until the device unregisters them.
 - `lattice_backpressure_dropped_total` only appears in `/v1/admin/metrics` after the first real drop.
 
 ---

@@ -8,6 +8,7 @@
 pub mod admin;
 pub mod auth;
 pub mod config;
+pub mod data;
 pub mod degrade;
 pub mod error;
 pub mod hub;

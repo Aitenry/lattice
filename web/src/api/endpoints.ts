@@ -9,13 +9,18 @@ import type {
   ConvDetail,
   ConvRow,
   CreateUserReq,
+  DataAccountDetail,
+  DataAccountRow,
+  DataBackupRow,
+  DataDatasetRow,
+  DataForgottenRow,
+  DataOverview,
   DeliveryRow,
   DeviceRow,
   DlqRow,
   DrainProgress,
   DrainReq,
   FormatRow,
-  HubInstallRow,
   HubMineRow,
   HubPluginDetail,
   HubPluginRow,
@@ -381,6 +386,66 @@ export async function listAudit(params?: {
   return data
 }
 
+// §8.7 Data platform (admin plane; base path /v1/admin/data) -------------
+//
+// Read-only footprint views. The platform is zero-knowledge: these endpoints expose
+// ciphertext sizes, entity counts and sync watermarks, never plaintext. Every call
+// here is a GET, so no idempotency key / reason is involved.
+
+/** `GET /v1/admin/data/overview`: platform totals plus the top accounts and datasets. */
+export async function getDataOverview(): Promise<DataOverview> {
+  const { data } = await http.get<DataOverview>('/admin/data/overview')
+  return data
+}
+
+/** `GET /v1/admin/data/accounts?q=&page=&page_size=`: paginated account footprint list. */
+export async function listDataAccounts(params?: {
+  q?: string
+  page?: number
+  page_size?: number
+}): Promise<Paged<DataAccountRow>> {
+  const { data } = await http.get<Paged<DataAccountRow>>('/admin/data/accounts', { params })
+  return data
+}
+
+/** `GET /v1/admin/data/accounts/{user_id}`: datasets, device cursors and key-record status. */
+export async function getDataAccount(userId: string): Promise<DataAccountDetail> {
+  const { data } = await http.get<DataAccountDetail>(
+    `/admin/data/accounts/${encodeURIComponent(userId)}`,
+  )
+  return data
+}
+
+/**
+ * `GET /v1/admin/data/backups?q=&page=&page_size=`: paged backup catalog, newest first.
+ *
+ * `q` filters by username / display name; the server clamps `page_size` to 1..=200.
+ * Every row is metadata only (manifest summary), never backup content.
+ */
+export async function listDataBackups(params?: {
+  q?: string
+  page?: number
+  page_size?: number
+}): Promise<Paged<DataBackupRow>> {
+  const { data } = await http.get<Paged<DataBackupRow>>('/admin/data/backups', { params })
+  return data
+}
+
+/** `GET /v1/admin/data/datasets`: every dataset with its account / entity / ciphertext totals. */
+export async function listDataDatasets(): Promise<{ items: DataDatasetRow[] }> {
+  const { data } = await http.get<{ items: DataDatasetRow[] }>('/admin/data/datasets')
+  return data
+}
+
+/** `GET /v1/admin/data/forgotten?page=&page_size=`: entities removed from the sync layer. */
+export async function listDataForgotten(params?: {
+  page?: number
+  page_size?: number
+}): Promise<Paged<DataForgottenRow>> {
+  const { data } = await http.get<Paged<DataForgottenRow>>('/admin/data/forgotten', { params })
+  return data
+}
+
 // §9.7 Media recordings (PL-13 13.6; admin/ops only) -----------
 //
 // The source is the `media_recordings` index table, **no payload**: it only
@@ -603,15 +668,5 @@ export async function rejectHubVersion(
     `/admin/hub/plugins/${encodeURIComponent(pluginId)}/versions/${encodeURIComponent(version)}/reject`,
     { reason },
   )
-  return data
-}
-
-/** ⑤ §12.7 Current user's install records (cross-device sync; read-only in the console) */
-export async function listHubInstalls(params?: {
-  include_data?: boolean
-}): Promise<{ items: HubInstallRow[] }> {
-  const { data } = await http.get<{ items: HubInstallRow[] }>('/hub/installs', {
-    params: params?.include_data ? { include_data: 1 } : undefined,
-  })
   return data
 }

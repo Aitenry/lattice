@@ -142,6 +142,8 @@ pub fn router() -> Router<Arc<AppState>> {
         // §12 plugin hub (user plane + admin review plane)
         .merge(crate::hub::routes())
         .merge(crate::hub::admin_routes())
+        // Data platform (`/v1/data`): account-scoped change stream + snapshot + per-entity forget.
+        .merge(crate::data::routes())
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
-import { Alert, App as AntApp, Button, Card, Empty, Input, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
+import { useFitRows } from '@/components/useFitRows'
+import { Alert, App as AntApp, Button, Card, Drawer, Empty, Input, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import { errText } from '@/lib/errors'
 import { listAudit } from '@/api/endpoints'
@@ -39,9 +39,9 @@ export default function AuditPage() {
   const [action, setAction] = useState('')
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(false)
-  // How many rows a page holds is derived from the viewport height, so the table fills the card without a scrollbar
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [err, setErr] = useState<string | null>(null)
+  const [detailRow, setDetailRow] = useState<AuditRow | null>(null)
 
   const load = useCallback(
     async (p = page, ps = pageSize) => {
@@ -72,6 +72,10 @@ export default function AuditPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   /** Export **every page** of the current filter (up to 10,000 rows; when truncated, say so instead of pretending it is complete) */
   const exportCsv = useCallback(async () => {
@@ -155,28 +159,23 @@ export default function AuditPage() {
           </Button>
           <HelpTip
             title={t(
-              'This version only filters by actor and action type (time-range filtering is not implemented yet), so there is no time picker — that avoids filters that look applied but are not. Expand any row to see the full record of that action; audit data is read-only and cannot be modified or deleted from the console.',
+              'This version only filters by actor and action type (time-range filtering is not implemented yet), so there is no time picker — that avoids filters that look applied but are not. Click a row to open the full record; audit data is read-only and cannot be modified or deleted from the console.',
             )}
           />
           <span className="muted">{t('{count} items', { count: total })}</span>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<AuditRow>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey="id"
           loading={loading}
           dataSource={rows}
+          onRow={(r) => ({
+            onClick: () => setDetailRow(r),
+            style: { cursor: 'pointer' },
+          })}
           locale={{ emptyText: <Empty description={t('No audit records match the filter')} image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
-          expandable={{
-            expandedRowRender: (r) => (
-              <JsonPeek
-                data={r.detail}
-                label={t('Full detail field of this audit record (raw response from the audit API)')}
-              />
-            ),
-            rowExpandable: (r) => Boolean(r.detail),
-          }}
           pagination={{
             current: page,
             pageSize,
@@ -230,7 +229,22 @@ export default function AuditPage() {
             },
           ]}
         />
+        </div>
       </Card>
+
+      <Drawer
+        open={Boolean(detailRow)}
+        width={560}
+        title={t('Audit detail')}
+        onClose={() => setDetailRow(null)}
+      >
+        {detailRow && (
+          <JsonPeek
+            data={detailRow}
+            label={t('Full detail field of this audit record (raw response from the audit API)')}
+          />
+        )}
+      </Drawer>
     </div>
   )
 }

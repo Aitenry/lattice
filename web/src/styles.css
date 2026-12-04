@@ -67,13 +67,53 @@ body {
 
 .sider-logo {
   display: block;
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  border-radius: 9px;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 8px;
   object-fit: cover;
   background: #05070b;
-  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.18);
+  box-shadow: 0 0 0 1px rgba(148, 163, 184, 0.2);
+}
+
+.sider-brand-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sider-brand-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sider-brand-name {
+  font-size: 14px;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+/* Version is metadata, not navigation: a quiet chip next to the wordmark, at the top.
+   It replaces the old sidebar footer (version + signed-in line) entirely. */
+.sider-version {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(148, 163, 184, 0.08);
+  color: #8d97a6;
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .sider-brand.is-collapsed {
@@ -82,9 +122,13 @@ body {
 }
 
 .sider-brand-sub {
-  font-size: 12px;
-  color: rgba(226, 232, 240, 0.64);
+  font-size: 9.5px;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  color: #78828f;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sider-menu {
@@ -97,7 +141,7 @@ body {
   --nav-gap: 10px;
   --nav-font: 14px;
   --nav-pad-level1: 10px;
-  --nav-pad-level2: 24px;
+  --nav-pad-level2: 36px;
   --nav-muted: rgba(148, 163, 184, 0.76);
   --nav-text: rgba(226, 232, 240, 0.78);
   --nav-bright: rgba(241, 245, 249, 0.96);
@@ -105,24 +149,20 @@ body {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   padding: 10px 0 14px;
 }
 
 .sider-menu::-webkit-scrollbar {
-  width: 6px;
+  width: 0;
+  height: 0;
 }
 
-.sider-menu::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.3);
-  border-radius: 3px;
-}
-
-/* Navigation rows. Every row is one 36px line with a 16px icon and a 14px label, so nothing
-   disagrees about type or icon size:
-   - level 1 — the pinned dashboard and every section header — sits on the rail gutter: icon at
-     20px, label at 46px; headers read as controls thanks to their chevron;
-   - level 2 — a group's children — steps in exactly one column: icon at 34px, label at 60px,
-     a single 14px step instead of another 24px per level.
+/* Navigation rows. Every row is the same 36px line and there are only two levels:
+   - level 1 — an area — keeps the 16px icon on the rail gutter;
+   - level 2 — a page — steps in one column and keeps a 16px icon of its own, so the six
+     rows inside a large area stay scannable without a third heading level.
    Scoped to the expanded rail so the collapsed icon popups keep antd's own centering. */
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item,
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu-title {
@@ -134,25 +174,18 @@ body {
   font-size: var(--nav-font);
 }
 
-/* Level 1 destination (the pinned dashboard). rc-menu writes each per-level indent as an inline
-   padding-left, so the grid has to override it with !important. */
-.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) > .ant-menu-item {
-  padding-inline: var(--nav-pad-level1) 10px !important;
+/* Level 1 (area header). rc-menu writes each per-level indent as an inline padding-left,
+   so the grid has to override it with !important. */
+.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) > .ant-menu-item,
+.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) > .ant-menu-submenu > .ant-menu-submenu-title {
+  padding-inline: var(--nav-pad-level1) 12px !important;
   color: var(--nav-text);
 }
 
-/* Level 2 destination: same row, one indent step in */
+/* Level 2 (page): one indent step in, icon and label on the page column. */
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-sub .ant-menu-item {
   padding-inline: var(--nav-pad-level2) 12px !important;
   color: var(--nav-text);
-}
-
-/* Section headers: same row geometry as level 1, muted and one step bolder so the chevron reads
-   as the only interactive cue they need. */
-.sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu-title {
-  padding-inline: var(--nav-pad-level1) 10px !important;
-  font-weight: 500;
-  color: var(--nav-muted) !important;
 }
 
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item:hover {
@@ -162,6 +195,28 @@ body {
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item-selected,
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item-selected:hover {
   color: rgba(255, 255, 255, 0.98);
+}
+
+/* One indicator for both rails: a short 2px bar at the left edge of the selected row.
+   A box-shadow inset follows the border radius and reads as a stray arc on a light
+   background, so the bar is a pseudo-element instead. */
+.sider-menu .ant-menu-item {
+  position: relative;
+}
+
+.sider-menu .ant-menu-item-selected::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  width: 2px;
+  height: 20px;
+  border-radius: 0 2px 2px 0;
+  background: #60a5fa;
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-item-selected::before {
+  background: var(--primary);
 }
 
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu-title:hover {
@@ -204,8 +259,8 @@ body {
   background: transparent;
 }
 
-/* The group that owns the current route stays marked: expanded it is a brighter header;
-   collapsed the child item lives inside a popup, so the group icon carries the state. */
+/* The area that owns the current route stays marked: expanded it is a brighter header;
+   collapsed the child page lives inside a popup, so the area icon carries the state. */
 .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu.nav-group-current > .ant-menu-submenu-title {
   color: var(--nav-bright) !important;
 }
@@ -215,15 +270,77 @@ body {
   color: rgba(255, 255, 255, 0.95) !important;
 }
 
-.sider-footer {
-  flex: 0 0 auto;
-  padding: 10px 16px 14px;
-  border-top: 1px solid rgba(148, 163, 184, 0.14);
-  color: rgba(148, 163, 184, 0.7);
-  font-size: 11px;
-  line-height: 1.6;
-  white-space: nowrap;
-  overflow: hidden;
+/* Light theme gets a light rail (design A). Dark theme keeps the graphite rail.
+   The menu is rendered with antd's dark palette, so these overrides intentionally
+   restate colour, hover and selected states for the light case. */
+html[data-theme='light'] .app-sider {
+  background: #ffffff !important;
+  border-right: 1px solid var(--border);
+}
+
+html[data-theme='light'] .sider-brand {
+  border-bottom-color: var(--border-soft);
+}
+
+html[data-theme='light'] .sider-brand-name {
+  color: var(--text);
+}
+
+html[data-theme='light'] .sider-brand-sub {
+  color: var(--text-4);
+}
+
+html[data-theme='light'] .sider-version {
+  background: var(--bg-soft);
+  border-color: var(--border);
+  color: var(--text-3);
+}
+
+html[data-theme='light'] .sider-menu .ant-menu {
+  background: transparent !important;
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-sub,
+html[data-theme='light'] .sider-menu .ant-menu-inline {
+  background: transparent !important;
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) > .ant-menu-item,
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) > .ant-menu-submenu > .ant-menu-submenu-title {
+  color: var(--text-2);
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-sub .ant-menu-item {
+  color: var(--text-3);
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item .anticon,
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu-title .anticon {
+  color: var(--text-4);
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item:hover,
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu-title:hover {
+  color: var(--text) !important;
+  background: var(--bg-hover);
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-submenu-open > .ant-menu-submenu-title {
+  color: var(--text) !important;
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item-selected,
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item-selected:hover {
+  background: #e9f1ff !important;
+  color: var(--primary) !important;
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-inline:not(.ant-menu-inline-collapsed) .ant-menu-item-selected .anticon {
+  color: var(--primary) !important;
+}
+
+html[data-theme='light'] .sider-menu .ant-menu-submenu-arrow {
+  color: var(--text-4);
 }
 
 /* ---------- Top bar ---------- */
@@ -831,6 +948,37 @@ body {
   flex-direction: column;
 }
 
+/* Fit-to-height table: no scroll body at all. The page computes the row count from this
+   box (components/useFitRows.ts); pagination is the only overflow mechanism. */
+.table-fit {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.table-fit .ant-table-wrapper,
+.table-fit .ant-spin-nested-loading,
+.table-fit .ant-spin-container,
+.table-fit .ant-table,
+.table-fit .ant-table-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.table-fit .ant-table-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden !important;
+}
+
+.table-fit .ant-table-placeholder {
+  flex: 1 1 auto;
+}
+
 .list-card .ant-spin-nested-loading,
 .list-card .ant-spin-container {
   flex: 1 1 auto;
@@ -898,17 +1046,23 @@ body {
   min-width: 0 !important;
 }
 
-.list-card .ant-table-thead > tr > th {
+/* antd's `ant-table-small` sizing rules are more specific than a bare `.list-card td`
+   selector; match that specificity so the 42/52 rhythm (and the row count useFitRows
+   computes from it) actually holds. */
+.list-card .ant-table.ant-table-small .ant-table-thead > tr > th {
   height: 42px;
   padding: 8px 12px;
+  font-size: 12px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.list-card .ant-table-tbody > tr > td {
+.list-card .ant-table.ant-table-small .ant-table-tbody > tr > td {
   height: 52px;
   padding: 6px 12px;
+  font-size: 13px;
+  line-height: 1.45;
   vertical-align: middle;
   overflow: hidden;
 }
@@ -1049,6 +1203,975 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* ---------- Account detail: pinned identity + tabs for the row sets ---------- */
+
+.account-summary {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1.35fr);
+  gap: 18px;
+  padding: 0 0 11px;
+  border-bottom: 1px solid var(--border-soft);
+  margin-bottom: 11px;
+}
+
+.as-item {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.as-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--text-4);
+}
+
+.as-value {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-metrics {
+  flex: 0 0 auto;
+  margin-bottom: 10px;
+}
+
+.account-metrics .metric-cell {
+  padding: 9px 14px 8px;
+}
+
+.account-metrics .metric-value {
+  font-size: 20px;
+}
+
+.backup-tab {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.tab-hint {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px 8px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* ---------- Data overview (Quiet Ledger): page head + band + two panels ---------- */
+
+.overview-page {
+  gap: 0;
+}
+
+.overview-toolbar {
+  margin-bottom: 10px;
+}
+
+/* Signal Board: storage + running metrics on top, ranking lists below. */
+.ov-top {
+  flex: 0 0 248px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.ov-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  overflow: hidden;
+  gap: 0;
+}
+
+.ov-card .panel-head {
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-soft);
+  flex-wrap: nowrap;
+  min-height: 46px;
+}
+
+.ov-storage {
+  padding: 18px 20px 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+.ov-storage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ov-storage-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.ov-storage-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+}
+
+.ov-updated {
+  font-size: 10.5px;
+  color: var(--text-4);
+  white-space: nowrap;
+}
+
+.ov-storage-actions .ant-btn {
+  height: 26px;
+  padding-inline: 7px;
+  font-size: 11.5px;
+}
+
+.ov-storage-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.ov-storage-hero .v {
+  font-size: 42px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  color: var(--text-strong);
+}
+
+.ov-storage-hero .u {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.ov-storage-meta {
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.ov-storage-meta b {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.ov-stack {
+  display: flex;
+  gap: 2px;
+  height: 9px;
+  margin-top: 15px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--border-soft);
+}
+
+.ov-stack i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+}
+
+.ov-legend {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px 16px;
+  margin-top: 11px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.ov-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.ov-legend-item i {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  flex: 0 0 6px;
+}
+
+.ov-legend-item .name {
+  color: var(--text-2);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ov-legend-item .pct {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-legend-item .bytes {
+  width: 54px;
+  text-align: right;
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-metrics {
+  display: flex;
+  flex-direction: column;
+}
+
+.ov-metric {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.ov-metric:last-child {
+  border-bottom: 0;
+}
+
+.ov-metric .label {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.ov-metric .value {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-metric .value em {
+  margin-left: 2px;
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-4);
+}
+
+.ov-bottom {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.ov-rank-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ov-rank-row {
+  flex: 0 0 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.ov-rank-note {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  font-size: 11px;
+  color: var(--text-4);
+  text-align: center;
+}
+
+.ov-rank-row:last-child {
+  border-bottom: 0;
+}
+
+.ov-rank-name {
+  width: 154px;
+  flex: 0 0 154px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.ov-rank-name i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: 0 0 7px;
+}
+
+.ov-rank-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-rank-sub {
+  margin-top: 1px;
+  font-size: 10px;
+  color: var(--text-4);
+  line-height: 1.2;
+}
+
+.ov-rank-track {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-soft);
+  overflow: hidden;
+}
+
+.ov-rank-track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+
+.ov-rank-bytes {
+  width: 70px;
+  flex: 0 0 70px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-rank-pct {
+  width: 42px;
+  flex: 0 0 42px;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 15px;
+}
+
+.ov-head-main {
+  min-width: 0;
+}
+
+.ov-title {
+  margin: 0;
+  font-size: 23px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.ov-sub {
+  margin: 5px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.ov-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 1px;
+  flex: 0 0 auto;
+}
+
+.overview-page > .ant-spin-nested-loading,
+.overview-page .ant-spin-container {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ov-panels {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.ov-datasets,
+.ov-accounts {
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  overflow: hidden;
+  gap: 0;
+}
+
+.ov-datasets .panel-head,
+.ov-accounts .panel-head {
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border-soft);
+  flex-wrap: nowrap;
+}
+
+.ov-account-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ov-account {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.ov-account:last-child {
+  border-bottom: 0;
+}
+
+.ov-account:hover {
+  background: var(--bg-hover);
+}
+
+/* Avatar and the two text lines are one centered flex row: the avatar sits on the
+   vertical center of the name + meta block, not on the first line. */
+.ov-account-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ov-account-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ov-account-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ov-account-avatar {
+  background: var(--avatar-bg);
+  color: var(--avatar-fg);
+  font-size: 10px;
+  font-weight: 600;
+  flex: 0 0 24px;
+}
+
+.ov-account-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ov-account-bytes {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.ov-account-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-4);
+  white-space: nowrap;
+}
+
+.ov-account-empty {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.panel-foot {
+  flex: 0 0 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 18px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 10.5px;
+  color: var(--text-4);
+}
+
+.panel-foot b {
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+/* Short laptop screens: keep the overview on one screen by tightening the header and
+   band, never by adding a scrollbar. */
+@media (max-height: 820px) {
+  .ov-top {
+    flex-basis: 220px;
+  }
+
+  .ov-storage {
+    padding: 14px 18px 12px;
+  }
+
+  .ov-storage-hero .v {
+    font-size: 36px;
+  }
+
+  .ov-stack {
+    margin-top: 11px;
+  }
+
+  .ov-legend {
+    margin-top: 8px;
+  }
+
+  .ov-metric .value {
+    font-size: 16px;
+  }
+
+  .ov-head {
+    margin-bottom: 10px;
+  }
+
+  .ov-title {
+    font-size: 21px;
+  }
+
+  .ov-sub {
+    font-size: 12px;
+  }
+
+  .metric-band .mb-group {
+    padding: 12px 16px 11px;
+  }
+
+  .mb-hero .v {
+    font-size: 34px;
+  }
+
+  .mb-stack {
+    margin-top: 10px;
+  }
+
+  .mb-legend {
+    margin-top: 7px;
+  }
+
+  .ov-panels {
+    margin-top: 10px;
+    gap: 12px;
+  }
+}
+
+/* ---------- Data overview: one metric band + tabbed detail table ---------- */
+
+.chart-c1 { background: var(--chart-1); }
+.chart-c2 { background: var(--chart-2); }
+.chart-c3 { background: var(--chart-3); }
+.chart-c4 { background: var(--chart-4); }
+.chart-c5 { background: var(--chart-5); }
+.chart-c6 { background: var(--chart-6); }
+
+.metric-band {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.95fr);
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.mb-group {
+  min-width: 0;
+  padding: 15px 18px 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+.mb-group + .mb-group {
+  border-left: 1px solid var(--border-soft);
+}
+
+.mb-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--text-3);
+}
+
+.mb-label .mb-tag {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-4);
+}
+
+.mb-hero-row {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  margin-top: 6px;
+  min-width: 0;
+}
+
+.mb-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.mb-hero .v {
+  font-size: 38px;
+  line-height: 1;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  color: var(--text-strong);
+}
+
+.mb-hero .u {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.mb-meta {
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: var(--text-3);
+}
+
+.mb-meta b {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.mb-stack {
+  display: flex;
+  gap: 2px;
+  height: 7px;
+  margin-top: 13px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--border-soft);
+}
+
+.mb-stack i {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+}
+
+.mb-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  margin-top: 9px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.mb-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 118px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.mb-legend i {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  flex: 0 0 6px;
+}
+
+.mb-legend .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mb-legend .pct {
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.mb-pair + .mb-pair {
+  padding-top: 9px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.mb-pair-label {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
+.mb-pair-value {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+.mb-pair-value .v {
+  font-size: 23px;
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--text-strong);
+}
+
+.mb-pair-value .u {
+  font-size: 10.5px;
+  color: var(--text-4);
+}
+
+.mb-pair-hint {
+  margin-top: 1px;
+  font-size: 10px;
+  color: var(--text-4);
+}
+
+.mb-group.is-backup .mb-pair-value .v {
+  font-size: 21px;
+}
+
+.ds-cell {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.ds-cell-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ds-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  flex: 0 0 6px;
+}
+
+.ds-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-sub {
+  margin-top: 2px;
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--text-4);
+}
+
+.ds-share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ds-share .track {
+  width: 64px;
+  height: 4px;
+  flex: 0 0 64px;
+  border-radius: 2px;
+  background: var(--border-soft);
+  overflow: hidden;
+}
+
+/* Dataset panel in the overview: the 56px row rhythm and a real total row, matching
+   the detail table in the design (the generic 52px list rhythm is not used here). */
+.ov-datasets .panel-head,
+.ov-accounts .panel-head {
+  min-height: 48px;
+}
+
+.ov-datasets .ant-table.ant-table-small .ant-table-tbody > tr > td {
+  height: 56px;
+  font-size: 12.5px;
+}
+
+.ov-datasets .ant-table-summary > tr > td {
+  height: 44px;
+  background: var(--bg-soft);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  border-top: 1px solid var(--border-soft);
+}
+
+.ov-datasets .ant-table-summary > tr > td:first-child {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.ds-share .track i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.ds-share .pct {
+  width: 34px;
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tabs inside a one-screen card: the tab bar stays, the active pane owns the rest of
+   the height. This is the console's "switch content instead of scrolling" primitive. */
+.page-tabs {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-tabs > .ant-tabs-nav {
+  flex: 0 0 auto;
+  margin: 0 0 12px;
+}
+
+.page-tabs > .ant-tabs-content-holder {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.page-tabs .ant-tabs-content,
+.page-tabs .ant-tabs-tabpane {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}
+
+.page-tabs .ant-tabs-tabpane {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Our flex rule above must not resurrect antd's hidden panes: only the active tab is
+   laid out, otherwise every table stacks below the first one and gets clipped. */
+.page-tabs .ant-tabs-tabpane-hidden {
+  display: none !important;
+}
+
+.page-tabs .ant-tabs-tabpane > .panel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Offline queue: four metrics + one footer line, no duplicate summary table */
+.queue-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.queue-note {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+}
+
 /* Section inside the card (no second card border): title row + content */
 .panel {
   display: flex;
@@ -1073,6 +2196,30 @@ body {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
+}
+
+.account-cell {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.account-cell-avatar {
+  flex: 0 0 26px;
+}
+
+.count {
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-hover);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 500;
 }
 
 .panel-sub {
@@ -1481,6 +2628,11 @@ body {
   font-size: 13px;
 }
 
+.plugins-registry {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .plugins-registry .ant-table-thead > tr > th {
   white-space: nowrap;
 }
@@ -1509,11 +2661,7 @@ body {
 .hub-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
-  overscroll-behavior: contain;
+  overflow: hidden;
 }
 
 .hub-scroll::-webkit-scrollbar {
@@ -1544,7 +2692,9 @@ body {
 .hub-pager {
   flex: 0 0 auto;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 12px;
   padding-top: 12px;
 }
 
@@ -1554,24 +2704,15 @@ body {
    inside the drawer, so no button is clipped and no horizontal scrollbar is needed. */
 
 .hub-detail-drawer .ant-drawer-body {
-  /* Overlays hide their scrollbar everywhere else; this drawer is long-form content, so it
-     keeps a slim one — otherwise nothing signals that more content exists below the fold. */
-  scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb) transparent;
+  /* No visible scrollbar anywhere in the console, including long-form drawers. */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   overscroll-behavior: contain;
 }
 
 .hub-detail-drawer .ant-drawer-body::-webkit-scrollbar {
-  width: 8px;
-}
-
-.hub-detail-drawer .ant-drawer-body::-webkit-scrollbar-thumb {
-  background: var(--scroll-thumb);
-  border-radius: 4px;
-}
-
-.hub-detail-drawer .ant-drawer-body::-webkit-scrollbar-thumb:hover {
-  background: var(--scroll-thumb-hover);
+  width: 0;
+  height: 0;
 }
 
 .hub-detail {

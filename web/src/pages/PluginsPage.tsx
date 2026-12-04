@@ -6,6 +6,7 @@ import {
   Card,
   Descriptions,
   Drawer,
+  Empty,
   Form,
   Input,
   InputNumber,
@@ -13,6 +14,7 @@ import {
   Select,
   Space,
   Table,
+  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -25,6 +27,7 @@ import {
   ThunderboltOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
+import { useFitRows } from '@/components/useFitRows'
 import { errText } from '@/lib/errors'
 import { listPlugins, pluginAction, pluginStats } from '@/api/endpoints'
 import type { AdminPluginsResp, PluginRow, WasmRuntimeState } from '@/api/types'
@@ -266,6 +269,8 @@ export default function PluginsPage() {
   const [wasm, setWasm] = useState<WasmRuntimeState | null>(null)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [page, setPage] = useState(1)
+  const { ref: tableRef, pageSize } = useFitRows()
   const [actionOpen, setActionOpen] = useState(false)
   const [form] = Form.useForm()
   const [stats, setStats] = useState<{ ns: string; data: unknown } | null>(null)
@@ -288,6 +293,10 @@ export default function PluginsPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   async function submitAction() {
     const v = await form.validateFields()
@@ -352,11 +361,15 @@ export default function PluginsPage() {
           </div>
         </div>
 
-        <div className="card-scroll">
-          {/* WASM runtime status: rendered only when the API returns a wasm field (the feature is enabled) */}
-          {wasm ? <WasmStatusPanel wasm={wasm} /> : null}
-
-          <section className="panel plugins-registry" style={{ marginTop: wasm ? 18 : 0 }}>
+        <Tabs
+          className="page-tabs"
+          defaultActiveKey="registry"
+          items={[
+            {
+              key: 'registry',
+              label: t('Plugin registry'),
+              children: (
+          <section className="panel plugins-registry">
             <div className="panel-head">
               <span className="panel-title">
                 {t('Plugin registry')}
@@ -369,6 +382,7 @@ export default function PluginsPage() {
               <span className="panel-sub">{t('{count} plugins', { count: rows.length })}</span>
             </div>
 
+            <div className="table-fit" ref={tableRef}>
             <Table<PluginRow>
               size="small"
               tableLayout="fixed"
@@ -385,7 +399,13 @@ export default function PluginsPage() {
                   </div>
                 ),
               }}
-              pagination={false}
+              pagination={{
+                current: page,
+                pageSize,
+                total: rows.length,
+                showSizeChanger: false,
+                onChange: setPage,
+              }}
               columns={[
                 {
                   title: t('Plugin (namespace)'),
@@ -468,8 +488,24 @@ export default function PluginsPage() {
             },
               ]}
             />
+            </div>
           </section>
-        </div>
+              ),
+            },
+            {
+              key: 'runtime',
+              label: t('WASM runtime'),
+              children: wasm ? (
+                <WasmStatusPanel wasm={wasm} />
+              ) : (
+                <Empty
+                  description={t('WASM runtime is not enabled on this node')}
+                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                />
+              ),
+            },
+          ]}
+        />
       </Card>
 
       <Modal

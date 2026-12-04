@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useCallback, useEffect, useState } from 'react'
+import { useFitRows } from '@/components/useFitRows'
 import {
   Alert,
   Button,
@@ -38,8 +38,7 @@ export default function MessagesPage() {
   const ownScope = role === 'user'
   const [rows, setRows] = useState<MessageRow[]>([])
   const [loading, setLoading] = useState(false)
-  // Rows per page follow the viewport height so the table fills the card without a scrollbar
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [err, setErr] = useState<string | null>(null)
   const [searched, setSearched] = useState(false)
   const [total, setTotal] = useState(0)
@@ -86,6 +85,12 @@ export default function MessagesPage() {
     },
     [byId, byConv, byUser, ownScope, session?.userId, state, page, pageSize, t],
   )
+
+  // A resize changes how many rows fit; start the result set over instead of showing a
+  // page count that no longer matches the window.
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   const hasFilter = Boolean(byId || byConv || byUser || ownScope)
   const exportCsv = useCallback(async () => {
@@ -202,9 +207,9 @@ export default function MessagesPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<MessageRow>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey="id"
           loading={loading}
           dataSource={rows}
@@ -288,6 +293,7 @@ export default function MessagesPage() {
             },
           ]}
         />
+        </div>
       </Card>
 
       <Drawer

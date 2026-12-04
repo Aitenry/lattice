@@ -3,7 +3,7 @@ import { Alert, App as AntApp, Button, Card, Empty, Input, Modal, Space, Table, 
 import { CheckOutlined, CloseOutlined, ReloadOutlined } from '@ant-design/icons'
 import { approveHubVersion, listHubReviews, rejectHubVersion } from '@/api/endpoints'
 import type { HubReviewRow } from '@/api/types'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { HelpTip } from '@/components/HelpTip'
 import { useI18n } from '@/i18n'
 import { errText } from '@/lib/errors'
@@ -21,7 +21,7 @@ import { hubOwnerLabel } from '@/lib/labels'
 export default function HubReviewPage() {
   const { t } = useI18n()
   const { message } = AntApp.useApp()
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
 
   const [rows, setRows] = useState<HubReviewRow[]>([])
   const [total, setTotal] = useState(0)
@@ -53,6 +53,10 @@ export default function HubReviewPage() {
   useEffect(() => {
     void load(page)
   }, [load, page])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   async function handleApprove(row: HubReviewRow) {
     const key = `${row.plugin_id}@${row.version}`
@@ -112,12 +116,12 @@ export default function HubReviewPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<HubReviewRow>
           size="small"
           rowKey={(r) => `${r.plugin_id}@${r.version}`}
           loading={loading}
           dataSource={rows}
-          scroll={{ y: LIST_SCROLL_Y }}
           locale={{
             emptyText: (
               <Empty
@@ -225,6 +229,7 @@ export default function HubReviewPage() {
             },
           ]}
         />
+        </div>
       </Card>
 
       <Modal

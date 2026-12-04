@@ -7,6 +7,7 @@ import {
   AppstoreOutlined,
   CloudServerOutlined,
   CloudSyncOutlined,
+  CloudUploadOutlined,
   DeleteOutlined,
   PictureOutlined,
   TagsOutlined,
@@ -56,6 +57,7 @@ interface NavItem {
   label: string
 }
 
+/** Top level of the sidebar tree: the console's six product areas. */
 interface NavGroup {
   key: string
   label: string
@@ -64,40 +66,58 @@ interface NavGroup {
 }
 
 interface NavEntry extends NavItem {
-  /** Breadcrumb label (same wording as the group header) */
+  /** Breadcrumb label of the top-level area */
   group: string
-  /** Submenu key; the pinned dashboard has none */
+  /** Menu key of the owning area (`group:<key>`) */
   groupKey: string
 }
 
-/**
- * Navigation is grouped by "what do you want to do right now" instead of flattening a dozen
- * endpoints into a menu. The dashboard is pinned above the groups — it is the landing page and
- * must stay one click away — and every other destination lives in a collapsible group
- * (accordion: opening one closes the other, see `handleOpenChange`).
- *
- * Group order = usage frequency: messaging → users → operations → plugins → platform →
- * compliance. Inside a group a specific route must come after its prefixes
- * (`/hub` → `/hub-data` → `/hub-review`): matching takes the longest prefix.
- */
-const DASHBOARD: NavEntry = {
-  key: '/',
-  icon: <DashboardOutlined />,
-  label: 'Dashboard',
-  group: 'Overview',
-  groupKey: '',
-  roles: ['admin', 'ops'],
+function groupMenuKey(groupKey: string): string {
+  return `group:${groupKey}`
 }
 
+/**
+ * Navigation is a **two-level tree: area → page**.
+ *
+ * Why two levels: the previous three-level draft (area → subgroup → page) put 8 of its
+ * 14 subgroups around a single page, so reaching those pages took three clicks with a
+ * middle step that offered no choice, and subgroup names repeated their page names
+ * ("Devices" → "Devices", "Audit" → "Audit log"). Twenty-three pages do not need three
+ * levels: every area lists its pages directly, ordered from the overview to the details
+ * and from read-only to actions, so the grouping is carried by order instead of by an
+ * extra heading row.
+ *
+ * Area order = product priority: data platform first (it is the landing page), then
+ * messaging & delivery, users & devices, plugins & formats, operations and platform
+ * settings.
+ *
+ * The sidebar renders one accordion area at a time. Leaf routes have no ordering
+ * requirement: matching takes the longest prefix.
+ */
 const NAV_GROUPS: NavGroup[] = [
   {
+    key: 'data',
+    label: 'Data platform',
+    icon: <DatabaseOutlined />,
+    items: [
+      { key: '/data', icon: <DashboardOutlined />, label: 'Data overview', roles: ['admin', 'ops'] },
+      { key: '/data/accounts', icon: <TeamOutlined />, label: 'Account data', roles: ['admin', 'ops'] },
+      { key: '/data/datasets', icon: <DatabaseOutlined />, label: 'Datasets', roles: ['admin', 'ops'] },
+      { key: '/data/devices', icon: <CloudSyncOutlined />, label: 'Device cursors', roles: ['admin', 'ops'] },
+      { key: '/data/backups', icon: <CloudUploadOutlined />, label: 'Backup directory', roles: ['admin', 'ops'] },
+      { key: '/data/forgotten', icon: <DeleteOutlined />, label: 'Forgotten records', roles: ['admin', 'ops'] },
+    ],
+  },
+  {
     key: 'messaging',
-    label: 'Messaging',
+    label: 'Messaging & delivery',
     icon: <MessageOutlined />,
     items: [
       { key: '/conversations', icon: <MessageOutlined />, label: 'Conversations', roles: ['admin', 'ops', 'user'] },
       { key: '/messages', icon: <DatabaseOutlined />, label: 'Message search', roles: ['admin', 'ops', 'user'] },
       { key: '/topics', icon: <TagsOutlined />, label: 'Broadcast topics', roles: ['admin', 'ops', 'user'] },
+      { key: '/queue', icon: <ThunderboltOutlined />, label: 'Offline queue', roles: ['admin', 'ops'] },
+      { key: '/dlq', icon: <WarningOutlined />, label: 'Delivery failures', roles: ['admin', 'ops'] },
     ],
   },
   {
@@ -106,7 +126,18 @@ const NAV_GROUPS: NavGroup[] = [
     icon: <TeamOutlined />,
     items: [
       { key: '/users', icon: <TeamOutlined />, label: 'Users', roles: ['admin', 'ops'] },
-      { key: '/devices', icon: <ApiOutlined />, label: 'Devices', roles: ['admin', 'ops', 'user'] },
+      { key: '/devices', icon: <ApiOutlined />, label: 'Login devices', roles: ['admin', 'ops', 'user'] },
+    ],
+  },
+  {
+    key: 'plugins',
+    label: 'Plugins & formats',
+    icon: <AppstoreOutlined />,
+    items: [
+      { key: '/hub', icon: <AppstoreOutlined />, label: 'Plugin repository', roles: ['admin', 'ops', 'user'] },
+      { key: '/hub-review', icon: <SafetyCertificateOutlined />, label: 'Plugin review', roles: ['admin'] },
+      { key: '/plugins', icon: <DeploymentUnitOutlined />, label: 'Server plugins', roles: ['admin'] },
+      { key: '/formats', icon: <CodeOutlined />, label: 'File formats', roles: ['admin', 'ops'] },
     ],
   },
   {
@@ -114,22 +145,10 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Operations',
     icon: <CloudServerOutlined />,
     items: [
+      { key: '/overview', icon: <DashboardOutlined />, label: 'Live dashboard', roles: ['admin', 'ops'] },
       { key: '/nodes', icon: <CloudServerOutlined />, label: 'Server nodes', roles: ['admin', 'ops'] },
-      { key: '/queue', icon: <ThunderboltOutlined />, label: 'Offline queue', roles: ['admin', 'ops'] },
-      { key: '/dlq', icon: <WarningOutlined />, label: 'Delivery failures', roles: ['admin', 'ops'] },
       { key: '/recordings', icon: <VideoCameraOutlined />, label: 'Media recordings', roles: ['admin', 'ops'] },
-    ],
-  },
-  {
-    key: 'plugins',
-    label: 'Plugins & extensions',
-    icon: <AppstoreOutlined />,
-    items: [
-      { key: '/hub', icon: <AppstoreOutlined />, label: 'Plugin hub', roles: ['admin', 'ops', 'user'] },
-      { key: '/hub-data', icon: <CloudSyncOutlined />, label: 'My plugin data', roles: ['admin', 'ops', 'user'] },
-      { key: '/hub-review', icon: <SafetyCertificateOutlined />, label: 'Plugin review', roles: ['admin'] },
-      { key: '/plugins', icon: <DeploymentUnitOutlined />, label: 'Server plugins', roles: ['admin'] },
-      { key: '/formats', icon: <CodeOutlined />, label: 'File formats', roles: ['admin', 'ops'] },
+      { key: '/audit', icon: <AuditOutlined />, label: 'Audit log', roles: ['admin', 'ops'] },
     ],
   },
   {
@@ -141,48 +160,63 @@ const NAV_GROUPS: NavGroup[] = [
       { key: '/keys', icon: <KeyOutlined />, label: 'Key management', roles: ['admin'] },
     ],
   },
-  {
-    key: 'compliance',
-    label: 'Compliance',
-    icon: <AuditOutlined />,
-    items: [{ key: '/audit', icon: <AuditOutlined />, label: 'Audit log', roles: ['admin', 'ops'] }],
-  },
 ]
 
-const GROUP_NAV: NavEntry[] = NAV_GROUPS.flatMap((group) =>
-  group.items.map((item) => ({ ...item, group: group.label, groupKey: `group:${group.key}` })),
+const NAV: NavEntry[] = NAV_GROUPS.flatMap((group) =>
+  group.items.map((item) => ({ ...item, group: group.label, groupKey: groupMenuKey(group.key) })),
 )
 
-const NAV: NavEntry[] = [DASHBOARD, ...GROUP_NAV]
-
-/** Longest matching route wins, so `/hub-data` never resolves to `/hub`. */
+/** Longest matching route wins, so `/data/accounts` never resolves to `/data`. */
 function matchNav(path: string): NavEntry | undefined {
   return NAV.filter((item) => (item.key === '/' ? path === '/' : path.startsWith(item.key)))
     .sort((a, b) => a.key.length - b.key.length)
     .pop()
 }
 
-function buildMenu(role: Role, t: Translate, activeGroup: string): MenuProps['items'] {
-  const pinned = [DASHBOARD]
-    .filter((item) => item.roles.includes(role))
-    .map((item) => ({ key: item.key, icon: item.icon, label: t(item.label) }))
-  const groups = NAV_GROUPS.map((group) => {
-    const children = group.items
-      .filter((item) => item.roles.includes(role))
-      .map((item) => ({ key: item.key, icon: item.icon, label: t(item.label) }))
-    if (children.length === 0) return null
-    const key = `group:${group.key}`
-    return {
+/** Every page in an area that the role can reach (drives the single-page promotion rule). */
+function visibleItems(group: NavGroup, role: Role): NavItem[] {
+  return group.items.filter((item) => item.roles.includes(role))
+}
+
+/** Areas that still render as an expandable submenu for this role (more than one reachable page). */
+function openableGroups(role: Role): Set<string> {
+  return new Set(
+    NAV_GROUPS.filter((group) => visibleItems(group, role).length > 1).map((group) => groupMenuKey(group.key)),
+  )
+}
+
+type MenuItem = NonNullable<MenuProps['items']>[number]
+
+function buildMenu(role: Role, t: Translate, activeGroup: string | undefined): MenuProps['items'] {
+  const items: MenuItem[] = []
+  for (const group of NAV_GROUPS) {
+    const visible = visibleItems(group, role)
+    if (visible.length === 0) continue
+    const key = groupMenuKey(group.key)
+    // One reachable page: a submenu would only add a click, so promote it to a top-level
+    // link (today this only happens for the `user` role, e.g. its own login devices).
+    if (visible.length === 1) {
+      items.push({ key: visible[0].key, icon: visible[0].icon, label: t(visible[0].label) })
+      continue
+    }
+    // Every page in the area is one flat list; page icons keep the rows scannable now that
+    // there is no second heading level.
+    const children: MenuItem[] = visible.map((item) => ({
+      key: item.key,
+      icon: item.icon,
+      label: t(item.label),
+    }))
+    items.push({
       key,
       icon: group.icon,
       label: t(group.label),
       children,
-      // With the rail collapsed only group icons are visible: mark the group that owns the
+      // With the rail collapsed only area icons are visible: mark the area that owns the
       // current route so the active area does not disappear.
       className: key === activeGroup ? 'nav-group-current' : undefined,
-    }
-  }).filter(Boolean)
-  return [...pinned, ...groups] as MenuProps['items']
+    })
+  }
+  return items
 }
 
 // ---------------------------------------------------------------------------
@@ -281,11 +315,14 @@ export default function AppLayout() {
   const currentRole = (role as Role) || 'user'
   const nav = useNavigate()
   const loc = useLocation()
-  const current = useMemo(() => matchNav(loc.pathname) ?? DASHBOARD, [loc.pathname])
-  // Accordion state lives here (not in the Menu): at most one group is open at a time. The
-  // pinned dashboard has no group key, so landing on it leaves the groups closed.
-  const activeGroup = current.groupKey
-  const [openGroups, setOpenGroups] = useState<string[]>(() => (activeGroup ? [activeGroup] : []))
+  const current = useMemo(() => matchNav(loc.pathname), [loc.pathname])
+  // Accordion: one area open at a time. The key is the synthetic area key; pages are
+  // route keys and never live in openKeys.
+  const activeGroup = current?.groupKey
+  const expandableAreas = useMemo(() => openableGroups(currentRole), [currentRole])
+  const [openKeys, setOpenKeys] = useState<string[]>(() =>
+    activeGroup && expandableAreas.has(activeGroup) ? [activeGroup] : [],
+  )
   const [collapsed, setCollapsed] = useState(false)
   const [glossary, setGlossary] = useState(false)
   const menuItems = useMemo(() => buildMenu(currentRole, t, activeGroup), [currentRole, t, activeGroup])
@@ -375,37 +412,38 @@ export default function AppLayout() {
     }
   }, [t])
 
-  // Follow the route: navigation opens the destination's group (closing the previous one), so
-  // a reload, a deep link or a link inside a page always lands with the active group visible.
+  // Follow the route: navigation opens the destination's area (closing the previous one), so
+  // a reload, a deep link or a link inside a page always lands with the active area visible.
+  // A promoted top-level page belongs to no open submenu, so it closes the accordion instead.
   useEffect(() => {
-    if (activeGroup) setOpenGroups([activeGroup])
-  }, [activeGroup, loc.pathname])
+    if (activeGroup && expandableAreas.has(activeGroup)) setOpenKeys([activeGroup])
+    else setOpenKeys([])
+  }, [activeGroup, expandableAreas, loc.pathname])
 
   // The sidebar can be taller than the viewport: keep the active entry visible instead of
   // leaving it clipped under the footer.
   useEffect(() => {
     const active = document.querySelector('.sider-menu .ant-menu-item-selected')
     if (active) (active as HTMLElement).scrollIntoView({ block: 'nearest' })
-  }, [loc.pathname, openGroups])
+  }, [loc.pathname, openKeys])
 
   /**
-   * Accordion: keep only the group that was just opened. Clicking the open group closes it;
-   * while the sidebar is collapsed the Menu renders popups on hover instead, so the handler
-   * stays out of the way.
+   * Accordion: opening an area closes the other areas; clicking the open area closes it.
+   * While the sidebar is collapsed the Menu renders nested popups on hover instead, so the
+   * handler stays out of the way.
    */
   function handleOpenChange(keys: string[]) {
     if (collapsed) return
-    const opened = keys.filter((key) => !openGroups.includes(key))
-    setOpenGroups(opened.length > 0 ? [opened[opened.length - 1]] : [])
+    const opened = keys.filter((key) => !openKeys.includes(key))
+    const latest = opened[opened.length - 1]
+    setOpenKeys(latest ? [latest] : keys)
   }
 
   // Menu differences are enforced twice: the server rejects out-of-scope reads, and the
   // shell never renders a page the role cannot use (typing the URL redirects as well).
-  // A regular account has no global dashboard: its home is the plugin hub.
-  const matched = matchNav(loc.pathname)
-  const routeAllowed = Boolean(matched && matched.roles.includes(currentRole))
-  if (!routeAllowed) {
-    return <Navigate to={currentRole === 'user' ? '/hub' : '/'} replace />
+  // A regular account has no data-platform access: its home is the plugin repository.
+  if (!current || !current.roles.includes(currentRole)) {
+    return <Navigate to={currentRole === 'user' ? '/hub' : '/data'} replace />
   }
 
   async function openProfile() {
@@ -539,7 +577,15 @@ export default function AppLayout() {
       >
         <div className={collapsed ? 'sider-brand is-collapsed' : 'sider-brand'}>
           <img className="sider-logo" src={brandLogo} alt="Lattice" />
-          {!collapsed && <span className="sider-brand-sub">{t('Admin console')}</span>}
+          {!collapsed && (
+            <div className="sider-brand-text">
+              <div className="sider-brand-line">
+                <span className="sider-brand-name">Lattice</span>
+                <span className="sider-version">v0.1.2</span>
+              </div>
+              <span className="sider-brand-sub">{t('Admin console')}</span>
+            </div>
+          )}
         </div>
         <div className="sider-menu">
           <Menu
@@ -547,19 +593,16 @@ export default function AppLayout() {
             mode="inline"
             selectedKeys={[current.key]}
             items={menuItems}
-            /* Controlled only while expanded: a collapsed Sider switches the Menu to popups,
-               and forcing open keys there would pin a popup open after hover. */
-            openKeys={collapsed ? undefined : openGroups}
+            /* Controlled only while expanded: a collapsed Sider switches the Menu to nested
+               popups, and forcing open keys there would pin a popup open after hover. */
+            openKeys={collapsed ? undefined : openKeys}
             onOpenChange={handleOpenChange}
-            onClick={({ key }) => nav(key)}
+            onClick={({ key }) => {
+              // Synthetic keys only open/close submenus; navigation keys are route paths
+              if (key.startsWith('/')) nav(key)
+            }}
           />
         </div>
-        {!collapsed && (
-          <div className="sider-footer">
-            <div>{t('v0.1.1 · Admin')}</div>
-            <div>{session?.username ? t('Signed in: {user}', { user: session.username }) : ''}</div>
-          </div>
-        )}
       </Sider>
 
       <Layout className="app-main">

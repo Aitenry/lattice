@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { Alert, Button, Card, Empty, Input, Space, Table, Tag, Tooltip, App as AntApp } from 'antd'
 import { ReloadOutlined, RedoOutlined } from '@ant-design/icons'
 import { errText } from '@/lib/errors'
@@ -20,8 +20,7 @@ export default function DlqPage() {
   const [conv, setConv] = useState('')
   const [user, setUser] = useState('')
   const [loading, setLoading] = useState(false)
-  // How many rows a page holds is derived from the viewport height, so the table fills the card without a scrollbar
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [err, setErr] = useState<string | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const [replayOpen, setReplayOpen] = useState(false)
@@ -90,9 +89,9 @@ export default function DlqPage() {
           />
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<DlqRow>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey={rowKey}
           loading={loading}
           dataSource={rows}
@@ -145,6 +144,7 @@ export default function DlqPage() {
             { title: t('Last attempt'), dataIndex: 'last_at', width: 160, render: (v) => fmtTime(v as string | null) },
           ]}
         />
+        </div>
       </Card>
 
       <ReasonModal
