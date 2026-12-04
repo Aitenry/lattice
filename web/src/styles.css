@@ -1435,9 +1435,13 @@ html[data-theme='light'] .sider-menu .ant-menu-submenu-arrow {
   font-variant-numeric: tabular-nums;
 }
 
-.ov-metrics {
+/* `.panel` below adds a 10px gap for stacked sections. Here the six rows must divide the
+   card evenly: with the gap each row is shorter than its value's line box, so the content
+   drifts down against the divider instead of sitting on the row's centre line. */
+.panel.ov-metrics {
   display: flex;
   flex-direction: column;
+  gap: 0;
 }
 
 .ov-metric {
@@ -1668,9 +1672,12 @@ html[data-theme='light'] .sider-menu .ant-menu-submenu-arrow {
   flex-direction: column;
 }
 
+/* Rows share the card when the list is full; the cap keeps a short list pinned to the top
+   instead of letting a lone row float in the middle of the card. */
 .ov-account {
   flex: 1 1 0;
   min-height: 0;
+  max-height: 80px;
   display: flex;
   align-items: center;
   padding: 8px 16px;
