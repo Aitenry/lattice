@@ -29,7 +29,7 @@ export default function QueuePage() {
 
   async function query() {
     if (!user) {
-      setErr(t('Enter a user ID first (you can find one on the Users page)'))
+      setErr(t('Enter a user ID first (you can find one on the User management page)'))
       return
     }
     setLoading(true)

@@ -125,7 +125,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'Users & devices',
     icon: <TeamOutlined />,
     items: [
-      { key: '/users', icon: <TeamOutlined />, label: 'Users', roles: ['admin', 'ops'] },
+      { key: '/users', icon: <TeamOutlined />, label: 'User management', roles: ['admin', 'ops'] },
       { key: '/devices', icon: <ApiOutlined />, label: 'Login devices', roles: ['admin', 'ops', 'user'] },
     ],
   },

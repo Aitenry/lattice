@@ -301,7 +301,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "Enter a reason": "请填写原因",
   "Enter a share": "请填写比例",
   "Enter a user ID and click \"Search\" to see that user's backlog": "填写用户 ID 后点「查询」，即可看到该用户的积压情况",
-  "Enter a user ID first (you can find one on the Users page)": "请先填写用户 ID（在「用户管理」里可以查到）",
+  "Enter a user ID first (you can find one on the User management page)": "请先填写用户 ID（在「用户管理」里可以查到）",
   "Enter a username": "请填写用户名",
   "Enter a version": "请填写版本号",
   "Enter an initial password": "请填写初始口令",
@@ -776,7 +776,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "The package is {size}, over the 20 MiB limit; trim it and upload again": "安装包 {size}，超过 20 MiB 上限，请精简后重传",
   "The package was published successfully; only the source archive upload failed. Click \"Publish\" again with the same version: unchanged package content is not written twice, and the source upload is retried.": "安装包已经发布成功，只有源码包上传失败。可以重新点「发布」上传同一版本：安装包内容相同时平台不会重复写入包体，会继续补传源码。",
   "The platform builds it from the plugin ID, name and version above; make sure the id and version in plugin.json inside the package match, or the client refuses the install.": "平台会按上面填的「插件 ID / 名称 / 版本号」生成清单快照；请确保包内 plugin.json 的 id、version 与之一致，否则用户安装时会被客户端拒绝。",
-  "The platform does not allow self-registration; new accounts are created by an administrator under \"Users\".": "平台不开放自助注册，新账号由管理员在「用户管理」里创建。",
+  "The platform does not allow self-registration; new accounts are created by an administrator under \"User management\".": "平台不开放自助注册，新账号由管理员在「用户管理」里创建。",
   "The plugin hub is empty; click \"Upload plugin\" in the top right to publish the first one": "插件中心还没有插件，点右上角「上传插件」发布第一个",
   "The plugin ID / version in the manifest snapshot does not match the submission: check whether the plugin ID and version were swapped or contain spaces.": "清单快照里的插件 ID / 版本号与提交内容不一致：请检查插件 ID 与版本号是否填反或带空格。",
   "The presigned link is valid for {seconds} seconds: open it in a browser or hand it to a download tool; no login token is needed. If \"Download raw segment\" fails (for example because object storage blocks cross-origin requests), use the copy button above to get the link and download manually.": "预签名链接 {seconds} 秒内有效：可直接在浏览器打开或交给下载工具，不需要登录令牌。若「下载原始段」失败（对象存储跨域被拦等），用上面的复制按钮取链接手动下载。",
@@ -876,6 +876,7 @@ export const ZH_MESSAGES: Record<string, string> = {
   "User {user}": "用户 {user}",
   "User ID": "用户 ID",
   "User ID (API identifier): {id}": "用户 ID（接口标识）：{id}",
+  "User management": "用户管理",
   "User profile updated": "用户资料已更新",
   "Username": "用户名",
   "Username (sign-in name)": "用户名（登录名）",
@@ -1058,8 +1059,8 @@ export const ZH_MESSAGES: Record<string, string> = {
 
   // ---- Console navigation: two levels (area → page) ----
 
-  // Areas. Page labels that already existed reuse their entries above ("Users", "Login
-  // devices", "Plugin review", "Server plugins", "File formats", ...).
+  // Areas. Page labels that already existed reuse their entries above ("User management",
+  // "Login devices", "Plugin review", "Server plugins", "File formats", ...).
   "Data platform": "数据平台",
   "Messaging & delivery": "消息与投递",
   "Plugins & formats": "插件与格式",

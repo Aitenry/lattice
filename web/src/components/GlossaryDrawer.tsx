@@ -152,7 +152,7 @@ export function GlossaryDrawer(props: { open: boolean; onClose: () => void }) {
         <div>
           <Text strong>{t('Why is there no sign-up button?')}</Text>
           <div className="muted">
-            {t('The platform does not allow self-registration; new accounts are created by an administrator under "Users".')}
+            {t('The platform does not allow self-registration; new accounts are created by an administrator under "User management".')}
           </div>
         </div>
         <div>

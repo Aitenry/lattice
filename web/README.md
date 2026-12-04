@@ -83,7 +83,7 @@ The console is **two levels: area → page**, and every area lists its pages as 
 | Messaging & delivery | Broadcast topics | `/topics` | admin, ops, user | Topic subscriptions and retained history |
 | Messaging & delivery | Offline queue | `/queue` | admin, ops | Pending depth per user or device; purge with a cutoff |
 | Messaging & delivery | Delivery failures | `/dlq` | admin, ops | Dead-letter entries and replay |
-| Users & devices | Users | `/users` | admin, ops | Search accounts; create accounts; edit profile; reset password; change role; set quota; suspend, resume, or purge |
+| Users & devices | User management | `/users` | admin, ops | Search accounts; create accounts; edit profile; reset password; change role; set quota; suspend, resume, or purge |
 | Users & devices | Login devices | `/devices` | admin, ops, user | Registered devices and fingerprints; revoke a device |
 | Plugins & formats | Plugin repository | `/hub` | admin, ops, user | Browse, publish, download, install, and manage desktop plugins |
 | Plugins & formats | Plugin review | `/hub-review` | admin | Approve or reject submitted plugin versions |
