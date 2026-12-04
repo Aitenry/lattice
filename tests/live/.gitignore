@@ -1,0 +1,3 @@
+# Live CDP smoke screenshots are local evidence only, not source: the PNGs are
+# produced by the console verification runs and are intentionally not committed.
+console/

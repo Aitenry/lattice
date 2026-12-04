@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>方案 B · 数据概览</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .top { flex: 0 0 256px; display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr); gap: 16px; }
+  .hero-card { padding: 21px 22px 18px; }
+  .hero-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .hero-label { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+  .hero-main { display: flex; align-items: baseline; gap: 6px; margin-top: 7px; }
+  .hero-main .num { font-size: 45px; line-height: 1; font-weight: 600; letter-spacing: -0.035em; color: var(--text); }
+  .hero-main .unit { font-size: 14px; font-weight: 500; color: var(--text-3); }
+  .hero-sub { margin-top: 6px; font-size: 11.5px; color: var(--text-3); }
+  .hero-sub b { font-weight: 600; color: var(--text-2); }
+  .stackbar { display: flex; gap: 2px; height: 9px; margin-top: 19px; border-radius: 5px; overflow: hidden; background: var(--surface-3); }
+  .stackbar i { display: block; height: 100%; min-width: 3px; }
+  .lg-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 18px; margin-top: 14px; }
+  .lg { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 10.5px; color: var(--text-3); white-space: nowrap; }
+  .lg .swatch { width: 6px; height: 6px; border-radius: 2px; flex: 0 0 6px; }
+  .lg-name { color: var(--text-2); font-weight: 500; }
+  .lg-pct { margin-left: auto; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .lg-bytes { width: 52px; text-align: right; color: var(--text-4); font-variant-numeric: tabular-nums; }
+
+  .side-card { padding-bottom: 5px; }
+  .side-card .panel-head { min-height: 44px; }
+  .mrow { flex: 1 1 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 18px; border-bottom: 1px solid var(--border-soft); }
+  .mrow:last-child { border-bottom: 0; padding-bottom: 6px; }
+  .mrow .ml { font-size: 11.5px; color: var(--text-3); }
+  .mrow .mv { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; color: var(--text); white-space: nowrap; }
+  .mrow .mv em { margin-left: 2px; font-style: normal; font-size: 10.5px; font-weight: 400; color: var(--text-4); }
+
+  .bottom { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+
+  .rank { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+  .rank-row { flex: 1 1 0; min-height: 0; display: flex; align-items: center; gap: 16px; padding: 0 18px; border-bottom: 1px solid var(--border-soft); }
+  .rank-row:last-child { border-bottom: 0; }
+  .rank-name { width: 156px; flex: 0 0 156px; display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .rank-name .swatch { width: 7px; height: 7px; border-radius: 2px; flex: 0 0 7px; }
+  .rank-id { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--text); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; }
+  .rank-sub { margin-top: 1px; font-size: 10px; color: var(--text-4); line-height: 1.2; }
+  .rank-track { flex: 1 1 auto; min-width: 0; height: 5px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+  .rank-track i { display: block; height: 100%; border-radius: 3px; }
+  .rank-bytes { width: 68px; flex: 0 0 68px; text-align: right; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+  .rank-pct { width: 40px; flex: 0 0 40px; text-align: right; font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+  .panel-foot { flex: 0 0 36px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 18px; border-top: 1px solid var(--border-soft); font-size: 10.5px; color: var(--text-4); }
+  .panel-foot b { color: var(--text-2); font-weight: 500; }
+  .link { color: var(--primary); font-weight: 500; white-space: nowrap; }
+
+  .acct { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 18px; border-bottom: 1px solid var(--border-soft); }
+  .acct:last-of-type { border-bottom: 0; }
+  .acct-top { display: flex; align-items: center; gap: 9px; }
+  .acct-avatar { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; background: var(--surface-3); color: var(--text-2); }
+  .acct-name { font-size: 12px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acct-bytes { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--text); white-space: nowrap; }
+  .acct-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 2px 0 5px 33px; font-size: 10px; color: var(--text-4); white-space: nowrap; }
+  .acct-bar { height: 3px; margin-left: 33px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+  .acct-bar i { display: block; height: 100%; border-radius: 2px; background: #93b4f8; }
+  body.dark .acct-bar i { background: #3b6fd4; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-db" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7.5" ry="3"/><path d="M4.5 5.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/><path d="M4.5 11.5v6c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-6"/></symbol>
+  <symbol id="i-message" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-4 3v-7.2A7.5 7.5 0 0 1 11.5 4h1.5a7.5 7.5 0 0 1 7.5 7.5Z"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3 2.5-5.2 5.5-5.2s5.5 2.2 5.5 5.2"/><path d="M15.5 5.2a3.2 3.2 0 0 1 0 6.1"/><path d="M17 13.9c2 .6 3.5 2.4 3.5 5.1"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="6" rx="2"/><rect x="3.5" y="14" width="17" height="6" rx="2"/><path d="M7 7h.01M7 17h.01"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.9.6c0 1.6-2.4 2-2.4 3.5"/><path d="M12 17h.01"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5Z"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.6 5.3 3.6 8.5s-1.2 6.1-3.6 8.5c-2.4-2.4-3.6-5.3-3.6-8.5S9.6 5.9 12 3.5Z"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h16"/><path d="m17 9-3 3 3 3"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17.5h9.5a3.5 3.5 0 0 0 .4-6.98A5.2 5.2 0 0 0 7 9.3a4.1 4.1 0 0 0 0 8.2Z"/><path d="M12 13v5M9.8 15.2 12 13l2.2 2.2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7M7 7l.8 11.1c.05.8.7 1.4 1.5 1.4h5.4c.8 0 1.45-.6 1.5-1.4L17 7M10.5 11v5M13.5 11v5"/></symbol>
+</svg>
+
+<div class="shell">
+  <aside class="sider">
+    <div class="brand">
+      <img src="brand-logo.png" alt="">
+      <div>
+        <div class="brand-line"><span class="brand-name">Lattice</span><span class="ver">v0.1.1</span></div>
+        <div class="brand-sub">ADMIN CONSOLE</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-area open"><svg class="icon"><use href="#i-db"/></svg>数据平台<svg class="chev"><use href="#i-chev"/></svg></div>
+      <div class="nav-sub">
+        <div class="nav-item active"><svg class="icon"><use href="#i-grid"/></svg>数据概览</div>
+        <div class="nav-item"><svg class="icon"><use href="#i-users"/></svg>账户数据</div>
+        <div class="nav-item"><svg class="icon"><use href="#i-db"/></svg>数据集</div>
+        <div class="nav-item"><svg class="icon"><use href="#i-server"/></svg>设备游标</div>
+        <div class="nav-item"><svg class="icon"><use href="#i-cloud"/></svg>备份目录</div>
+        <div class="nav-item"><svg class="icon"><use href="#i-trash"/></svg>遗忘记录</div>
+      </div>
+      <div class="nav-area"><svg class="icon"><use href="#i-message"/></svg>消息与投递<svg class="chev"><use href="#i-chev"/></svg></div>
+      <div class="nav-area"><svg class="icon"><use href="#i-users"/></svg>用户与设备<svg class="chev"><use href="#i-chev"/></svg></div>
+      <div class="nav-area"><svg class="icon"><use href="#i-grid"/></svg>插件与格式<svg class="chev"><use href="#i-chev"/></svg></div>
+      <div class="nav-area"><svg class="icon"><use href="#i-server"/></svg>运维<svg class="chev"><use href="#i-chev"/></svg></div>
+      <div class="nav-area"><svg class="icon"><use href="#i-sliders"/></svg>平台设置<svg class="chev"><use href="#i-chev"/></svg></div>
+    </nav>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="iconbtn"><svg><use href="#i-fold"/></svg></span>
+        <span class="crumb">数据平台<span class="sep">/</span><b>数据概览</b></span>
+      </div>
+      <div class="topbar-right">
+        <span class="pill"><span class="dot"></span>服务运行正常</span>
+        <span class="toplink"><svg><use href="#i-help"/></svg>指南</span>
+        <span class="toplink"><svg><use href="#i-globe"/></svg>中文</span>
+        <span class="iconbtn"><svg><use href="#i-moon"/></svg></span>
+        <div class="user"><span class="avatar">李</span><span class="user-name">李维</span><span class="role">管理员</span></div>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">数据概览</h1>
+          <p class="page-sub">端到端加密数据的容量、归属与同步状态。所有数字均为密文与索引元数据，服务端无法读取用户内容。</p>
+        </div>
+        <div class="page-actions">
+          <span class="updated">更新于 12:04:18</span>
+          <span class="btn"><svg><use href="#i-refresh"/></svg>刷新</span>
+        </div>
+      </div>
+
+      <div class="top">
+        <section class="panel hero-card">
+          <div class="hero-head">
+            <div class="hero-label">密文存储总量<svg class="iconinfo"><use href="#i-info"/></svg></div>
+            <span class="panel-meta">按密文体积</span>
+          </div>
+          <div class="hero-main"><span class="num">38.46</span><span class="unit">GB</span></div>
+          <div class="hero-sub"><b>1,284</b> 个账户 · <b>6</b> 个数据集 · 平均 <b>30.7 MB</b> / 账户</div>
+          <div class="stackbar">
+            <i style="flex:148;background:var(--c1)"></i><i style="flex:121;background:var(--c2)"></i><i style="flex:79;background:var(--c3)"></i><i style="flex:19;background:var(--c4)"></i><i style="flex:12;background:var(--c5)"></i><i style="flex:6;background:var(--c6)"></i>
+          </div>
+          <div class="lg-grid">
+            <div class="lg"><i class="swatch" style="background:var(--c1)"></i><span class="lg-name">笔记</span><span class="lg-pct">38.4%</span><span class="lg-bytes">14.80 GB</span></div>
+            <div class="lg"><i class="swatch" style="background:var(--c2)"></i><span class="lg-name">文件</span><span class="lg-pct">31.5%</span><span class="lg-bytes">12.10 GB</span></div>
+            <div class="lg"><i class="swatch" style="background:var(--c3)"></i><span class="lg-name">消息</span><span class="lg-pct">20.5%</span><span class="lg-bytes">7.90 GB</span></div>
+            <div class="lg"><i class="swatch" style="background:var(--c4)"></i><span class="lg-name">联系人</span><span class="lg-pct">4.9%</span><span class="lg-bytes">1.90 GB</span></div>
+            <div class="lg"><i class="swatch" style="background:var(--c5)"></i><span class="lg-name">日历</span><span class="lg-pct">3.1%</span><span class="lg-bytes">1.20 GB</span></div>
+            <div class="lg"><i class="swatch" style="background:var(--c6)"></i><span class="lg-name">插件</span><span class="lg-pct">1.6%</span><span class="lg-bytes">0.60 GB</span></div>
+          </div>
+        </section>
+
+        <section class="panel side-card">
+          <div class="panel-head"><div class="panel-title">运行指标</div><div class="panel-meta">当前快照</div></div>
+          <div class="mrow"><div class="ml">密文记录</div><div class="mv">4,624,913<em>条</em></div></div>
+          <div class="mrow"><div class="ml">覆盖账户</div><div class="mv">1,284<em>个</em></div></div>
+          <div class="mrow"><div class="ml">同步设备</div><div class="mv">3,916<em>台</em></div></div>
+          <div class="mrow"><div class="ml">累计同步变更</div><div class="mv">12,847,203<em>次</em></div></div>
+          <div class="mrow"><div class="ml">备份清单</div><div class="mv">842<em>份</em></div></div>
+          <div class="mrow"><div class="ml">清单体积</div><div class="mv">1.20<em>GB</em></div></div>
+        </section>
+      </div>
+
+      <div class="bottom">
+        <section class="panel">
+          <div class="panel-head"><div class="panel-title">数据集<span class="count">6</span></div><div class="panel-meta">按密文体积排序</div></div>
+          <div class="rank">
+            <div class="rank-row">
+              <div class="rank-name"><i class="swatch" style="background:var(--c1)"></i><div><div class="rank-id">notes</div><div class="rank-sub">笔记</div></div></div>
+              <div class="rank-track"><i style="width:100%;background:var(--c1)"></i></div><div class="rank-bytes">14.80 GB</div><div class="rank-pct">38.4%</div>
+            </div>
+            <div class="rank-row">
+              <div class="rank-name"><i class="swatch" style="background:var(--c2)"></i><div><div class="rank-id">files</div><div class="rank-sub">文件</div></div></div>
+              <div class="rank-track"><i style="width:82%;background:var(--c2)"></i></div><div class="rank-bytes">12.10 GB</div><div class="rank-pct">31.5%</div>
+            </div>
+            <div class="rank-row">
+              <div class="rank-name"><i class="swatch" style="background:var(--c3)"></i><div><div class="rank-id">messages</div><div class="rank-sub">消息</div></div></div>
+              <div class="rank-track"><i style="width:53%;background:var(--c3)"></i></div><div class="rank-bytes">7.90 GB</div><div class="rank-pct">20.5%</div>
+            </div>
+            <div class="rank-row">
+              <div class="rank-name"><i class="swatch" style="background:var(--c4)"></i><div><div class="rank-id">contacts</div><div class="rank-sub">联系人</div></div></div>
+              <div class="rank-track"><i style="width:13%;background:var(--c4)"></i></div><div class="rank-bytes">1.90 GB</div><div class="rank-pct">4.9%</div>
+            </div>
+            <div class="rank-row">
+              <div class="rank-name"><i class="swatch" style="background:var(--c5)"></i><div><div class="rank-id">calendar</div><div class="rank-sub">日历</div></div></div>
+              <div class="rank-track"><i style="width:8%;background:var(--c5)"></i></div><div class="rank-bytes">1.20 GB</div><div class="rank-pct">3.1%</div>
+            </div>
+            <div class="rank-row">
+              <div class="rank-name"><i class="swatch" style="background:var(--c6)"></i><div><div class="rank-id">plugin:ledger</div><div class="rank-sub">插件账本</div></div></div>
+              <div class="rank-track"><i style="width:4%;background:var(--c6)"></i></div><div class="rank-bytes">0.60 GB</div><div class="rank-pct">1.6%</div>
+            </div>
+          </div>
+          <div class="panel-foot"><span>合计 <b>38.46 GB</b> · <b>4,624,913</b> 条记录</span><span class="link">查看数据集 →</span></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><div class="panel-title">账户占用 Top 6</div><div class="panel-meta">按密文体积</div></div>
+          <div class="acct">
+            <div class="acct-top"><span class="acct-avatar">林</span><span class="acct-name">林晚</span><span class="acct-bytes">1.84 GB</span></div>
+            <div class="acct-meta"><span>6 个数据集 · 12 份备份</span><span>2 分钟前</span></div>
+            <div class="acct-bar"><i style="width:100%"></i></div>
+          </div>
+          <div class="acct">
+            <div class="acct-top"><span class="acct-avatar">陈</span><span class="acct-name">陈默</span><span class="acct-bytes">1.42 GB</span></div>
+            <div class="acct-meta"><span>6 个数据集 · 8 份备份</span><span>18 分钟前</span></div>
+            <div class="acct-bar"><i style="width:77%"></i></div>
+          </div>
+          <div class="acct">
+            <div class="acct-top"><span class="acct-avatar">苏</span><span class="acct-name">苏黎</span><span class="acct-bytes">986 MB</span></div>
+            <div class="acct-meta"><span>5 个数据集 · 4 份备份</span><span>1 小时前</span></div>
+            <div class="acct-bar"><i style="width:54%"></i></div>
+          </div>
+          <div class="acct">
+            <div class="acct-top"><span class="acct-avatar">周</span><span class="acct-name">周远</span><span class="acct-bytes">742 MB</span></div>
+            <div class="acct-meta"><span>6 个数据集 · 3 份备份</span><span>3 小时前</span></div>
+            <div class="acct-bar"><i style="width:40%"></i></div>
+          </div>
+          <div class="acct">
+            <div class="acct-top"><span class="acct-avatar">顾</span><span class="acct-name">顾青</span><span class="acct-bytes">531 MB</span></div>
+            <div class="acct-meta"><span>4 个数据集 · 2 份备份</span><span>昨天</span></div>
+            <div class="acct-bar"><i style="width:29%"></i></div>
+          </div>
+          <div class="acct">
+            <div class="acct-top"><span class="acct-avatar">何</span><span class="acct-name">何川</span><span class="acct-bytes">318 MB</span></div>
+            <div class="acct-meta"><span>3 个数据集 · 1 份备份</span><span>3 天前</span></div>
+            <div class="acct-bar"><i style="width:18%"></i></div>
+          </div>
+          <div class="panel-foot"><span>仅列出体积最大的 6 个账户</span><span class="link">查看全部 →</span></div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
