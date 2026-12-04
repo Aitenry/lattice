@@ -197,6 +197,8 @@ struct AccountRow {
     user_id: String,
     username: String,
     display_name: Option<String>,
+    /// Account avatar (https URL or data URL); null falls back to the name initial in the console.
+    avatar: Option<String>,
     /// Distinct datasets with at least one live head.
     datasets: i64,
     /// Live heads (`op = 'upsert'`).
@@ -244,6 +246,8 @@ struct DetailUser {
     user_id: String,
     username: String,
     display_name: Option<String>,
+    /// Account avatar (https URL or data URL); null falls back to the name initial.
+    avatar: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -441,7 +445,7 @@ async fn load_overview(db: &PgPool) -> ApiResult<OverviewResponse> {
                   coalesce(sum(total_bytes), 0)::bigint as backup_bytes \
            from data_backups group by account_id \
          ) \
-         select u.id as user_id, u.username, u.display_name, \
+         select u.id as user_id, u.username, u.display_name, u.avatar, \
                 coalesce(hs.datasets, 0) as datasets, \
                 coalesce(hs.entities, 0) as entities, \
                 coalesce(hs.bytes, 0) as bytes, \
@@ -505,6 +509,7 @@ fn account_row(row: &PgRow) -> ApiResult<AccountRow> {
         user_id: col(row, "user_id")?,
         username: col(row, "username")?,
         display_name: col(row, "display_name")?,
+        avatar: col(row, "avatar")?,
         datasets: col(row, "datasets")?,
         entities: col(row, "entities")?,
         bytes: col(row, "bytes")?,
@@ -564,7 +569,7 @@ async fn load_accounts(
                   coalesce(sum(total_bytes), 0)::bigint as backup_bytes \
            from data_backups group by account_id \
          ) \
-         select u.id as user_id, u.username, u.display_name, \
+         select u.id as user_id, u.username, u.display_name, u.avatar, \
                 coalesce(hs.datasets, 0) as datasets, \
                 coalesce(hs.entities, 0) as entities, \
                 coalesce(hs.bytes, 0) as bytes, \
@@ -607,7 +612,7 @@ async fn load_accounts(
 async fn load_account_detail(db: &PgPool, user_id: &str) -> ApiResult<AccountDetail> {
     // Identity + key-record presence in one query (left join: the escrow record is optional).
     let identity = sqlx::query(
-        "select u.id as user_id, u.username, u.display_name, \
+        "select u.id as user_id, u.username, u.display_name, u.avatar, \
                 k.updated_at as key_updated_at \
          from users u \
            left join data_key_records k on k.account_id = u.id \
@@ -623,6 +628,7 @@ async fn load_account_detail(db: &PgPool, user_id: &str) -> ApiResult<AccountDet
         user_id: col(&identity, "user_id")?,
         username: col(&identity, "username")?,
         display_name: col(&identity, "display_name")?,
+        avatar: col(&identity, "avatar")?,
     };
 
     let totals_row = sqlx::query(

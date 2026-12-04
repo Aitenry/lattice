@@ -718,6 +718,8 @@ export interface DataAccountRow {
   user_id: string
   username: string
   display_name: string | null
+  /** Account avatar (https URL or data URL); null falls back to the name initial */
+  avatar?: string | null
   datasets: number
   entities: number
   /** Ciphertext bytes */
@@ -795,6 +797,8 @@ export interface DataAccountUser {
   id?: string
   username?: string
   display_name?: string | null
+  /** Account avatar (https URL or data URL); null falls back to the name initial */
+  avatar?: string | null
   [k: string]: unknown
 }
 

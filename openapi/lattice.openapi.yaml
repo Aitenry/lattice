@@ -2029,6 +2029,9 @@ components:
         user_id: { $ref: '#/components/schemas/Ulid' }
         username: { type: string }
         display_name: { $ref: '#/components/schemas/NullableString' }
+        avatar:
+          allOf: [{ $ref: '#/components/schemas/NullableString' }]
+          description: Account avatar (https URL or data URL); null falls back to the name initial in the console.
         datasets: { type: integer, format: int64, description: Distinct datasets with at least one live head. }
         entities: { type: integer, format: int64, description: Live heads (`op = upsert`). }
         bytes: { type: integer, format: int64, description: 'Ciphertext size: `sum(octet_length(payload))` over live heads.' }
@@ -2079,6 +2082,9 @@ components:
         user_id: { $ref: '#/components/schemas/Ulid' }
         username: { type: string }
         display_name: { $ref: '#/components/schemas/NullableString' }
+        avatar:
+          allOf: [{ $ref: '#/components/schemas/NullableString' }]
+          description: Account avatar (https URL or data URL); null falls back to the name initial.
     AdminDataDetailTotals:
       type: object
       required: [entities, bytes, devices, changes, forgotten]
