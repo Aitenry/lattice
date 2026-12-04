@@ -49,7 +49,7 @@ Three cooperating pieces live in this repository:
   single-host production, HA drill), a Helm chart, production component templates, observability
   assets, and the E2E/drill scripts that verify all of it.
 
-The shared design document is **v0.19** (draft). This repository is the **v0.1.1** implementation of
+The shared design document is **v0.19** (draft). This repository is the **v0.1.2** implementation of
 the platform side. The Tauri desktop client is specified in [`client/docs/`](client/docs/) but is
 not implemented here.
 
@@ -573,7 +573,7 @@ SLO certification. Large-scale scenarios — 50k connection storms, ≥10k msg/s
 | Item | Value |
 | --- | --- |
 | Design document | **v0.19** draft |
-| Platform implementation | `0.1.1` (node, transfer plane, console, deployment assets) |
+| Platform implementation | `0.1.2` (node, transfer plane, console, deployment assets) |
 | Platform plan ledger | 161 acceptance items — 123 complete, 32 partial, 6 open; 9 executable work packages remaining ([`platform/plan/`](platform/plan/README.md), [`REMAINING.md`](platform/plan/REMAINING.md)) |
 | Desktop client | Specified in [`client/docs/`](client/docs/), not implemented in this repository |
 

@@ -115,7 +115,7 @@ export default function LoginPage() {
 
         <div className="login-foot">
           {node?.version ? `${t('Node version {version}', { version: node.version })} · ` : ''}
-          {t('Lattice admin console v0.1.1')}
+          {t('Lattice admin console v0.1.2')}
         </div>
       </aside>
 

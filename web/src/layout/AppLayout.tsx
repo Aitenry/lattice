@@ -581,7 +581,7 @@ export default function AppLayout() {
             <div className="sider-brand-text">
               <div className="sider-brand-line">
                 <span className="sider-brand-name">Lattice</span>
-                <span className="sider-version">v0.1.1</span>
+                <span className="sider-version">v0.1.2</span>
               </div>
               <span className="sider-brand-sub">{t('Admin console')}</span>
             </div>

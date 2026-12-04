@@ -1,7 +1,7 @@
 {
   "name": "lattice-admin",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Lattice administration console for the platform admin API",
   "license": "Apache-2.0",
