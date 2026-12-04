@@ -4,7 +4,7 @@ import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { listConversations } from '@/api/endpoints'
 import type { ConvRow } from '@/api/types'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { errText } from '@/lib/errors'
 import { fmtRelative, fmtTime } from '@/lib/format'
 import { HelpTip } from '@/components/HelpTip'
@@ -25,7 +25,7 @@ export default function TopicsPage() {
   const [items, setItems] = useState<ConvRow[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(1)
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [q, setQ] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -45,6 +45,10 @@ export default function TopicsPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   const columns: ColumnsType<ConvRow> = [
     {
@@ -124,6 +128,7 @@ export default function TopicsPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table
           rowKey="id"
           size="small"
@@ -138,7 +143,6 @@ export default function TopicsPage() {
               />
             ),
           }}
-          scroll={{ y: LIST_SCROLL_Y }}
           pagination={{
             current: page,
             pageSize,
@@ -148,6 +152,7 @@ export default function TopicsPage() {
             onChange: (p) => setPage(p),
           }}
         />
+        </div>
       </Card>
     </div>
   )

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useFitRows } from '@/components/useFitRows'
 import { Alert, Button, Card, Empty, Table, Tooltip, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { listDataDatasets } from '@/api/endpoints'
@@ -19,8 +20,10 @@ import { fmtBytes, fmtRelative, fmtTime } from '@/lib/format'
 export default function DataDatasetsPage() {
   const { t } = useI18n()
   const [rows, setRows] = useState<DataDatasetRow[]>([])
+  const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
+  const { ref: tableRef, pageSize } = useFitRows()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -37,6 +40,10 @@ export default function DataDatasetsPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   return (
     <div className="page-fill">
@@ -57,12 +64,20 @@ export default function DataDatasetsPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<DataDatasetRow>
           size="small"
           rowKey="dataset"
           loading={loading}
           dataSource={rows}
-          pagination={false}
+          pagination={{
+            current: page,
+            pageSize,
+            total: rows.length,
+            showSizeChanger: false,
+            onChange: (p) => setPage(p),
+            showTotal: (count) => t('{count} datasets', { count }),
+          }}
           locale={{
             emptyText: (
               <Empty description={t('No datasets registered yet')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
@@ -115,6 +130,7 @@ export default function DataDatasetsPage() {
             },
           ]}
         />
+        </div>
       </Card>
     </div>
   )

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Card, Empty, Input, Select, Space, Table, Tag, App as AntApp } from 'antd'
+import { Alert, Button, Card, Empty, Input, Select, Tag, App as AntApp } from 'antd'
 import { DeleteOutlined, SearchOutlined } from '@ant-design/icons'
 import { errText } from '@/lib/errors'
 import { getQueue, purgeQueue } from '@/api/endpoints'
@@ -79,9 +79,9 @@ export default function QueuePage() {
           </div>
         </div>
 
-        <div className="card-scroll">
+        <div className="queue-body">
           {data ? (
-            <Space direction="vertical" size={14} style={{ width: '100%' }}>
+            <>
               <div className="metric-strip">
                 <div className="metric-cell">
                   <div className="metric-head">{t('Messages awaiting delivery')}</div>
@@ -106,24 +106,14 @@ export default function QueuePage() {
                   <div className="metric-hint">{t('User {user}', { user: data.user })}</div>
                 </div>
               </div>
-
-              <Table
-                size="small"
-                rowKey="k"
-                pagination={false}
-                dataSource={[
-                  { k: t('Queue depth'), v: t('{count} items', { count: data.depth }) },
-                  { k: t('Oldest undelivered sequence'), v: data.oldest_seq ?? '—' },
-                  { k: t('Largest per-device backlog'), v: t('{count} items', { count: data.device_depth }) },
-                  { k: t('Scope'), v: t(pick(QUEUE_SCOPE, data.scope, data.scope)) },
-                  { k: t('User'), v: data.user },
-                ]}
-                columns={[
-                  { title: t('Item'), dataIndex: 'k', width: 200 },
-                  { title: t('Value'), dataIndex: 'v', render: (v) => <span className="mono">{v}</span> },
-                ]}
-              />
-            </Space>
+              <div className="queue-note">
+                {t('Scope')} <span className="mono">{t(pick(QUEUE_SCOPE, data.scope, data.scope))}</span>
+                <span className="dot-sep" />
+                {t('User')} <span className="mono">{data.user}</span>
+                <span className="dot-sep" />
+                {t('Oldest undelivered sequence')} <span className="mono">{data.oldest_seq ?? '—'}</span>
+              </div>
+            </>
           ) : (
             <div className="card-empty">
               <Empty

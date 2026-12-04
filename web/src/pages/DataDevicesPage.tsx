@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { listDataAccounts } from '@/api/endpoints'
 import type { DataAccountRow } from '@/api/types'
 import { HelpTip } from '@/components/HelpTip'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { useI18n } from '@/i18n'
 import { errText } from '@/lib/errors'
 import { fmtBytes, fmtRelative, fmtTime } from '@/lib/format'
@@ -30,6 +30,7 @@ export default function DataDevicesPage() {
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
+  const { ref: tableRef, pageSize } = useFitRows()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -38,7 +39,7 @@ export default function DataDevicesPage() {
       const r = await listDataAccounts({
         q: search || undefined,
         page,
-        page_size: LIST_PAGE_SIZE,
+        page_size: pageSize,
       })
       setRows(r.items ?? [])
       setTotal(r.total ?? 0)
@@ -47,7 +48,11 @@ export default function DataDevicesPage() {
     } finally {
       setLoading(false)
     }
-  }, [search, page])
+  }, [search, page, pageSize])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   useEffect(() => {
     void load()
@@ -63,15 +68,6 @@ export default function DataDevicesPage() {
 
   return (
     <div className="page-fill">
-      <Alert
-        type="info"
-        showIcon
-        message={t('Per-device rows live on the account detail page')}
-        description={t(
-          'The data-platform API has no global device list yet, so this page aggregates device counts per account. Open an account to see its device_seq, cursor and last-activity rows; nothing here invents data the server does not return.',
-        )}
-      />
-
       {err && <Alert type="error" showIcon message={t('Failed to load')} description={err} />}
 
       <Card className="list-card">
@@ -96,12 +92,12 @@ export default function DataDevicesPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<DataAccountRow>
           size="small"
           rowKey="user_id"
           loading={loading}
           dataSource={rows}
-          scroll={{ y: LIST_SCROLL_Y }}
           onRow={(r) => ({
             onClick: () => nav(`/data/accounts/${encodeURIComponent(r.user_id)}`),
             style: { cursor: 'pointer' },
@@ -116,7 +112,7 @@ export default function DataDevicesPage() {
           }}
           pagination={{
             current: page,
-            pageSize: LIST_PAGE_SIZE,
+            pageSize,
             total,
             showSizeChanger: false,
             onChange: (p) => setPage(p),
@@ -184,6 +180,7 @@ export default function DataDevicesPage() {
             },
           ]}
         />
+        </div>
       </Card>
     </div>
   )

@@ -8,7 +8,6 @@ import {
   Input,
   Space,
   Table,
-  Tag,
   Tooltip,
   Typography,
 } from 'antd'
@@ -17,7 +16,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { getDataOverview, listDataBackups } from '@/api/endpoints'
 import type { DataBackupDataset, DataBackupRow, DataOverview } from '@/api/types'
 import { HelpTip } from '@/components/HelpTip'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { useI18n } from '@/i18n'
 import { datasetSummary, truncateMiddle } from '@/lib/backups'
 import { errText } from '@/lib/errors'
@@ -53,6 +52,7 @@ export default function DataBackupsPage() {
   const [err, setErr] = useState<string | null>(null)
   const [loadedAt, setLoadedAt] = useState<string | null>(null)
   const [selected, setSelected] = useState<DataBackupRow | null>(null)
+  const { ref: tableRef, pageSize } = useFitRows()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -61,7 +61,7 @@ export default function DataBackupsPage() {
       // The catalog page needs both: the paged rows and the platform-wide backup totals
       // (the catalog envelope only carries `total`, not the summed manifest bytes).
       const [r, o] = await Promise.all([
-        listDataBackups({ q: search || undefined, page, page_size: LIST_PAGE_SIZE }),
+        listDataBackups({ q: search || undefined, page, page_size: pageSize }),
         getDataOverview(),
       ])
       setRows(r.items ?? [])
@@ -73,11 +73,15 @@ export default function DataBackupsPage() {
     } finally {
       setLoading(false)
     }
-  }, [search, page])
+  }, [search, page, pageSize])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   // Debounce typing so each keystroke does not hit the API
   useEffect(() => {
@@ -206,12 +210,12 @@ export default function DataBackupsPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<DataBackupRow>
           size="small"
           rowKey={(r) => `${r.user_id}:${r.backup_id}`}
           loading={loading}
           dataSource={rows}
-          scroll={{ y: LIST_SCROLL_Y }}
           onRow={(r) => ({
             onClick: () => setSelected(r),
             style: { cursor: 'pointer' },
@@ -219,7 +223,7 @@ export default function DataBackupsPage() {
           locale={{ emptyText: emptyState }}
           pagination={{
             current: page,
-            pageSize: LIST_PAGE_SIZE,
+            pageSize,
             total,
             showSizeChanger: false,
             onChange: (p) => setPage(p),
@@ -266,12 +270,6 @@ export default function DataBackupsPage() {
               ),
             },
             {
-              title: t('Format'),
-              dataIndex: 'format_version',
-              width: 82,
-              render: (v: number) => <Tag style={{ marginInlineEnd: 0 }}>v{v}</Tag>,
-            },
-            {
               title: t('Datasets'),
               dataIndex: 'datasets',
               width: 276,
@@ -282,12 +280,6 @@ export default function DataBackupsPage() {
               ),
             },
             {
-              title: t('Entities'),
-              dataIndex: 'entity_count',
-              width: 76,
-              render: (v: number) => v.toLocaleString(),
-            },
-            {
               title: t('Size'),
               dataIndex: 'total_bytes',
               width: 96,
@@ -296,19 +288,6 @@ export default function DataBackupsPage() {
                   <span>{fmtBytes(v)}</span>
                 </Tooltip>
               ),
-            },
-            {
-              title: t('Label'),
-              dataIndex: 'label',
-              width: 136,
-              render: (v: string | null) =>
-                v ? (
-                  <Tooltip title={v}>
-                    <span className="cell-title">{v}</span>
-                  </Tooltip>
-                ) : (
-                  <Typography.Text type="secondary">—</Typography.Text>
-                ),
             },
             {
               title: t('Actions'),
@@ -326,6 +305,7 @@ export default function DataBackupsPage() {
             },
           ]}
         />
+        </div>
       </Card>
 
       <Drawer

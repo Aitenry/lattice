@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { Card, Empty, Table, Tag, Tooltip } from 'antd'
+import { Card, Empty, Table, Tabs, Tag, Tooltip } from 'antd'
 import {
   ApiOutlined,
   CloudServerOutlined,
@@ -13,6 +13,7 @@ import { probeReady } from '@/api/http'
 import { fmtRelative, fmtTime } from '@/lib/format'
 import { NODE_HEALTH, pick } from '@/lib/labels'
 import { HelpTip } from '@/components/HelpTip'
+import { useFitRows } from '@/components/useFitRows'
 import { useI18n } from '@/i18n'
 
 /**
@@ -68,6 +69,7 @@ export default function OverviewPage() {
   const [nodes, setNodes] = useState<NodeRow[]>([])
   const [deps, setDeps] = useState<DepsSnap | null>(null)
   const [lastAt, setLastAt] = useState<string | null>(null)
+  const nodesFit = useFitRows()
 
   // ⑤ §8.5 429 fallback: poll the same data every 5s (REST is not capped by the SSE connection limit)
   const pollSnapshot = useCallback(async () => {
@@ -129,7 +131,6 @@ export default function OverviewPage() {
           </div>
         </div>
 
-        <div className="card-scroll">
           <div className="metric-strip">
             <div className="metric-cell">
               <div className="metric-head">
@@ -176,7 +177,14 @@ export default function OverviewPage() {
             </div>
           </div>
 
-          <div className="split-2" style={{ marginTop: 14 }}>
+          <Tabs
+            className="page-tabs"
+            defaultActiveKey="deps"
+            items={[
+              {
+                key: 'deps',
+                label: t('Service dependencies'),
+                children: (
             <section className="panel">
               <div className="panel-head">
                 <span className="panel-title">
@@ -220,7 +228,12 @@ export default function OverviewPage() {
                 </div>
               )}
             </section>
-
+                ),
+              },
+              {
+                key: 'nodes',
+                label: t('Server nodes'),
+                children: (
             <section className="panel">
               <div className="panel-head">
                 <span className="panel-title">
@@ -233,11 +246,17 @@ export default function OverviewPage() {
                 </span>
                 <span className="panel-sub">{t('{count} nodes', { count: nodes.length })}</span>
               </div>
+              <div className="table-fit" ref={nodesFit.ref}>
               <Table<NodeRow>
                 size="small"
                 rowKey={(r) => String(r.node_id)}
                 dataSource={nodes}
-                pagination={false}
+                pagination={{
+                  pageSize: nodesFit.pageSize,
+                  total: nodes.length,
+                  showSizeChanger: false,
+                  hideOnSinglePage: true,
+                }}
                 locale={{
                   emptyText: (
                     <Empty description={t('Waiting for the server to push node heartbeats')} image={Empty.PRESENTED_IMAGE_SIMPLE} />
@@ -278,10 +297,15 @@ export default function OverviewPage() {
                   },
                 ]}
               />
+              </div>
             </section>
-          </div>
-
-          <section className="panel" style={{ marginTop: 18 }}>
+                ),
+              },
+              {
+                key: 'snapshot',
+                label: t('Current snapshot'),
+                children: (
+          <section className="panel">
             <div className="panel-head">
               <span className="panel-title">
                 {t('Current snapshot')}
@@ -328,7 +352,10 @@ export default function OverviewPage() {
               </div>
             </div>
           </section>
-        </div>
+                ),
+              },
+            ]}
+          />
       </Card>
     </div>
   )

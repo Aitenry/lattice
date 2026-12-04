@@ -4,7 +4,7 @@ import { ReloadOutlined } from '@ant-design/icons'
 import { listDataForgotten } from '@/api/endpoints'
 import type { DataForgottenRow } from '@/api/types'
 import { HelpTip } from '@/components/HelpTip'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { useI18n } from '@/i18n'
 import { errText } from '@/lib/errors'
 import { fmtRelative, fmtTime } from '@/lib/format'
@@ -24,12 +24,13 @@ export default function DataForgottenPage() {
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
+  const { ref: tableRef, pageSize } = useFitRows()
 
   const load = useCallback(async () => {
     setLoading(true)
     setErr(null)
     try {
-      const r = await listDataForgotten({ page, page_size: LIST_PAGE_SIZE })
+      const r = await listDataForgotten({ page, page_size: pageSize })
       setRows(r.items ?? [])
       setTotal(r.total ?? 0)
     } catch (e) {
@@ -37,7 +38,11 @@ export default function DataForgottenPage() {
     } finally {
       setLoading(false)
     }
-  }, [page])
+  }, [page, pageSize])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   useEffect(() => {
     void load()
@@ -62,12 +67,12 @@ export default function DataForgottenPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<DataForgottenRow>
           size="small"
           rowKey={(r) => `${r.user_id}:${r.dataset}:${r.entity_id}`}
           loading={loading}
           dataSource={rows}
-          scroll={{ y: LIST_SCROLL_Y }}
           locale={{
             emptyText: (
               <Empty
@@ -78,7 +83,7 @@ export default function DataForgottenPage() {
           }}
           pagination={{
             current: page,
-            pageSize: LIST_PAGE_SIZE,
+            pageSize,
             total,
             showSizeChanger: false,
             onChange: (p) => setPage(p),
@@ -128,6 +133,7 @@ export default function DataForgottenPage() {
             },
           ]}
         />
+        </div>
       </Card>
     </div>
   )

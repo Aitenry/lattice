@@ -4,7 +4,7 @@ import { ReloadOutlined, SwapOutlined } from '@ant-design/icons'
 import { errText } from '@/lib/errors'
 import { listKeys, rotateKeys } from '@/api/endpoints'
 import type { KeysResp } from '@/api/types'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { useAuth } from '@/auth/AuthProvider'
 import { fmtDuration } from '@/lib/format'
 import { KEY_ROLE, KEY_TARGET, pick } from '@/lib/labels'
@@ -18,7 +18,7 @@ export default function KeysPage() {
   const [data, setData] = useState<KeysResp | null>(null)
   const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [err, setErr] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
@@ -99,9 +99,9 @@ export default function KeysPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<{ fingerprint: string; role: string }>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey="fingerprint"
           loading={loading}
           dataSource={keyRows.slice((page - 1) * pageSize, page * pageSize)}
@@ -143,6 +143,7 @@ export default function KeysPage() {
             },
           ]}
         />
+        </div>
       </Card>
 
       <Modal

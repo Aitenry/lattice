@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { Alert, Button, Card, Descriptions, Drawer, Empty, Input, Select, Space, Table, Tag, Tooltip, Typography, App as AntApp } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { errText } from '@/lib/errors'
@@ -27,8 +27,7 @@ export default function ConversationsPage() {
   const [q, setQ] = useState('')
   const [kind, setKind] = useState<string | undefined>()
   const [loading, setLoading] = useState(false)
-  // Rows per page follow the viewport height so the table fills the card without a scrollbar
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [err, setErr] = useState<string | null>(null)
   const [detail, setDetail] = useState<ConvDetail | null>(null)
 
@@ -49,6 +48,10 @@ export default function ConversationsPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   return (
     <div className="page-fill">
@@ -89,9 +92,9 @@ export default function ConversationsPage() {
           <span className="muted">{t('{count} conversations', { count: total })}</span>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<ConvRow>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey="id"
           loading={loading}
           dataSource={rows}
@@ -173,6 +176,7 @@ export default function ConversationsPage() {
             },
           ]}
         />
+        </div>
       </Card>
 
       <Drawer open={Boolean(detail)} width={520} title={t('Conversation details')} onClose={() => setDetail(null)}>

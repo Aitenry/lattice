@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  Drawer,
   Empty,
   Form,
   Input,
@@ -16,7 +17,7 @@ import {
   App as AntApp,
 } from 'antd'
 import { EditOutlined, ReloadOutlined } from '@ant-design/icons'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { errText } from '@/lib/errors'
 import { getConfig, patchConfig } from '@/api/endpoints'
 import type { ConfigItem, ConfigSnapshot } from '@/api/types'
@@ -80,7 +81,8 @@ export default function ConfigPage() {
   const [snap, setSnap] = useState<ConfigSnapshot | null>(null)
   const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
+  const [rawRow, setRawRow] = useState<{ key: string; item: ConfigItem } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [editKey, setEditKey] = useState<string | null>(null)
   const [form] = Form.useForm()
@@ -190,9 +192,9 @@ export default function ConfigPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<{ key: string; item: ConfigItem }>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey="key"
           loading={loading}
           dataSource={keys.slice((page - 1) * pageSize, page * pageSize).map((k) => ({ key: k, item: items[k] }))}
@@ -205,11 +207,6 @@ export default function ConfigPage() {
             showTotal: (count) => t('{count} settings', { count }),
           }}
           locale={{ emptyText: <Empty description={t('No configuration items')} image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
-          expandable={{
-            expandedRowRender: (r) => (
-              <JsonPeek data={r.item} label={t('Raw value of configuration key {key}', { key: r.key })} />
-            ),
-          }}
           columns={[
             {
               title: t('Configuration key'),
@@ -245,6 +242,15 @@ export default function ConfigPage() {
               ),
             },
             {
+              title: t('Details'),
+              width: 90,
+              render: (_, r) => (
+                <Typography.Link onClick={() => setRawRow({ key: r.key, item: r.item })}>
+                  {t('Raw value')}
+                </Typography.Link>
+              ),
+            },
+            {
               title: t('Actions'),
               width: 90,
               render: (_, r) =>
@@ -258,6 +264,7 @@ export default function ConfigPage() {
             },
           ]}
         />
+        </div>
       </Card>
 
       <Modal
@@ -309,6 +316,20 @@ export default function ConfigPage() {
           </Form.Item>
         </Form>
       </Modal>
+
+      <Drawer
+        open={Boolean(rawRow)}
+        width={560}
+        title={t('Raw value')}
+        onClose={() => setRawRow(null)}
+      >
+        {rawRow && (
+          <JsonPeek
+            data={rawRow.item}
+            label={t('Raw value of configuration key {key}', { key: rawRow.key })}
+          />
+        )}
+      </Drawer>
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import {
   Alert,
   Button,
@@ -224,8 +224,7 @@ export default function UsersPage() {
   const [q, setQ] = useState('')
   const [status, setStatus] = useState<string | undefined>()
   const [loading, setLoading] = useState(false)
-  // Rows per page follow the viewport height so the table fills the card without a scrollbar
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [err, setErr] = useState<string | null>(null)
 
   const [createOpen, setCreateOpen] = useState(false)
@@ -279,6 +278,10 @@ export default function UsersPage() {
   useEffect(() => {
     void load()
   }, [load])
+
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   async function submitCreate() {
     const v = await createForm.validateFields()
@@ -523,9 +526,9 @@ export default function UsersPage() {
           <span className="muted">{t('{count} accounts', { count: total })}</span>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<AdminUser>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey="id"
           loading={loading}
           dataSource={rows}
@@ -643,6 +646,7 @@ export default function UsersPage() {
             },
           ]}
         />
+        </div>
       </Card>
 
       {/* New account */}

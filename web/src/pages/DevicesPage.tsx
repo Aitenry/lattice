@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { Alert, Button, Card, Empty, Input, Popconfirm, Space, Switch, Table, Tag, Tooltip, Typography, App as AntApp } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { errText } from '@/lib/errors'
@@ -22,8 +22,7 @@ export default function DevicesPage() {
   const [user, setUser] = useState('')
   const [revoked, setRevoked] = useState<boolean>(false)
   const [loading, setLoading] = useState(false)
-  // Rows per page follow the viewport height so the table fills the card without a scrollbar
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [err, setErr] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -71,9 +70,9 @@ export default function DevicesPage() {
           <span className="muted">{t('{count} devices', { count: rows.length })}</span>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<DeviceRow>
           size="small"
-          scroll={{ y: LIST_SCROLL_Y }}
           rowKey="id"
           loading={loading}
           dataSource={rows}
@@ -168,6 +167,7 @@ export default function DevicesPage() {
             },
           ]}
         />
+        </div>
       </Card>
     </div>
   )

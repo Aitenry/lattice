@@ -4,7 +4,8 @@ import { ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { listDataAccounts } from '@/api/endpoints'
 import type { DataAccountRow } from '@/api/types'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { UserAvatar } from '@/components/UserAvatar'
+import { useFitRows } from '@/components/useFitRows'
 import { useI18n } from '@/i18n'
 import { errText } from '@/lib/errors'
 import { fmtBytes, fmtRelative, fmtTime } from '@/lib/format'
@@ -27,6 +28,7 @@ export default function DataAccountsPage() {
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
+  const { ref: tableRef, pageSize } = useFitRows()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -35,7 +37,7 @@ export default function DataAccountsPage() {
       const r = await listDataAccounts({
         q: search || undefined,
         page,
-        page_size: LIST_PAGE_SIZE,
+        page_size: pageSize,
       })
       setRows(r.items ?? [])
       setTotal(r.total ?? 0)
@@ -44,7 +46,12 @@ export default function DataAccountsPage() {
     } finally {
       setLoading(false)
     }
-  }, [search, page])
+  }, [search, page, pageSize])
+
+  // A shorter page on resize would leave the pager beyond the result set; start over.
+  useEffect(() => {
+    setPage(1)
+  }, [pageSize])
 
   useEffect(() => {
     void load()
@@ -88,12 +95,12 @@ export default function DataAccountsPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table<DataAccountRow>
           size="small"
           rowKey="user_id"
           loading={loading}
           dataSource={rows}
-          scroll={{ y: LIST_SCROLL_Y }}
           onRow={(r) => ({
             onClick: () => open(r.user_id),
             style: { cursor: 'pointer' },
@@ -108,7 +115,7 @@ export default function DataAccountsPage() {
           }}
           pagination={{
             current: page,
-            pageSize: LIST_PAGE_SIZE,
+            pageSize,
             total,
             showSizeChanger: false,
             onChange: (p) => setPage(p),
@@ -118,12 +125,20 @@ export default function DataAccountsPage() {
             {
               title: t('Account'),
               render: (_, r) => (
-                <Space direction="vertical" size={0}>
-                  <span className="cell-title">{r.display_name?.trim() || r.username}</span>
-                  <span className="cell-sub" title={r.user_id}>
-                    {r.username} · {r.user_id}
-                  </span>
-                </Space>
+                <span className="account-cell">
+                  <UserAvatar
+                    name={r.display_name?.trim() || r.username}
+                    src={r.avatar}
+                    size={26}
+                    className="account-cell-avatar"
+                  />
+                  <Space direction="vertical" size={0}>
+                    <span className="cell-title">{r.display_name?.trim() || r.username}</span>
+                    <span className="cell-sub" title={r.user_id}>
+                      {r.username} · {r.user_id}
+                    </span>
+                  </Space>
+                </span>
               ),
             },
             {
@@ -187,6 +202,7 @@ export default function DataAccountsPage() {
             },
           ]}
         />
+        </div>
       </Card>
     </div>
   )

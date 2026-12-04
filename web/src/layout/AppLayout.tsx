@@ -577,7 +577,15 @@ export default function AppLayout() {
       >
         <div className={collapsed ? 'sider-brand is-collapsed' : 'sider-brand'}>
           <img className="sider-logo" src={brandLogo} alt="Lattice" />
-          {!collapsed && <span className="sider-brand-sub">{t('Admin console')}</span>}
+          {!collapsed && (
+            <div className="sider-brand-text">
+              <div className="sider-brand-line">
+                <span className="sider-brand-name">Lattice</span>
+                <span className="sider-version">v0.1.1</span>
+              </div>
+              <span className="sider-brand-sub">{t('Admin console')}</span>
+            </div>
+          )}
         </div>
         <div className="sider-menu">
           <Menu
@@ -595,12 +603,6 @@ export default function AppLayout() {
             }}
           />
         </div>
-        {!collapsed && (
-          <div className="sider-footer">
-            <div>{t('v0.1.1 · Admin')}</div>
-            <div>{session?.username ? t('Signed in: {user}', { user: session.username }) : ''}</div>
-          </div>
-        )}
       </Sider>
 
       <Layout className="app-main">

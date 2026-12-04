@@ -18,7 +18,7 @@ import {
 } from 'antd'
 import { ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
-import { LIST_PAGE_SIZE, LIST_SCROLL_Y } from '@/components/listLayout'
+import { useFitRows } from '@/components/useFitRows'
 import { drainNode, getDrainProgress, listNodes } from '@/api/endpoints'
 import { probeReady } from '@/api/http'
 import type { DrainProgress, NodeRow } from '@/api/types'
@@ -44,7 +44,7 @@ export default function NodesPage() {
   const [rows, setRows] = useState<NodeRow[]>([])
   const [loading, setLoading] = useState(false)
   const [page, setPage] = useState(1)
-  const pageSize = LIST_PAGE_SIZE
+  const { ref: tableRef, pageSize } = useFitRows()
   const [ready, setReady] = useState<{ ready: boolean; deps: Record<string, string> } | null>(null)
   const [drainOpen, setDrainOpen] = useState(false)
   const [drainTarget, setDrainTarget] = useState<string | null>(null)
@@ -216,13 +216,13 @@ export default function NodesPage() {
           </div>
         </div>
 
+        <div className="table-fit" ref={tableRef}>
         <Table
           rowKey="node_id"
           size="small"
           loading={loading}
           dataSource={rows.slice((page - 1) * pageSize, page * pageSize)}
           columns={columns}
-          scroll={{ y: LIST_SCROLL_Y }}
           pagination={{
             current: page,
             pageSize,
@@ -233,6 +233,7 @@ export default function NodesPage() {
           }}
           locale={{ emptyText: <Empty description={t('No server nodes are reporting')} image={Empty.PRESENTED_IMAGE_SIMPLE} /> }}
         />
+        </div>
       </Card>
 
       <Modal
